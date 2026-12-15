@@ -23,11 +23,27 @@ export const DiffEditorView: React.FC<DiffEditorViewProps> = ({
   original,
   modified,
   filePath = 'code.py',
-  language = 'python',
+  language,
   onAccept,
   onReject,
   onClose,
 }) => {
+  const ext = filePath.split('.').pop()?.toLowerCase() || '';
+  const extLangMap: Record<string, string> = {
+    html: 'html',
+    htm: 'html',
+    css: 'css',
+    scss: 'scss',
+    js: 'javascript',
+    jsx: 'javascript',
+    ts: 'typescript',
+    tsx: 'typescript',
+    py: 'python',
+    json: 'json',
+    md: 'markdown',
+  };
+  const resolvedLanguage = language || extLangMap[ext] || 'plaintext';
+
   return (
     <div className="flex flex-col h-full bg-neutral-950 border border-neutral-800 rounded-lg overflow-hidden select-none">
       {/* Diff Header */}
@@ -36,7 +52,7 @@ export const DiffEditorView: React.FC<DiffEditorViewProps> = ({
           <GitCompare className="w-4 h-4 text-sky-400" />
           <span className="font-mono text-xs font-semibold text-white">{filePath}</span>
           <span className="text-[10px] text-neutral-400 font-sans uppercase px-1.5 py-0.5 rounded bg-neutral-800">
-            {language}
+            {resolvedLanguage}
           </span>
         </div>
 
@@ -48,7 +64,7 @@ export const DiffEditorView: React.FC<DiffEditorViewProps> = ({
               className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white rounded transition-colors shadow-sm"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>Accept Fix</span>
+              <span>Accept</span>
             </button>
           )}
 
@@ -56,10 +72,10 @@ export const DiffEditorView: React.FC<DiffEditorViewProps> = ({
             <button
               type="button"
               onClick={onReject}
-              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white rounded transition-colors"
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-rose-600/80 hover:bg-rose-600 text-white rounded transition-colors"
             >
               <X className="w-3.5 h-3.5" />
-              <span>Reject</span>
+              <span>Reject & Revert</span>
             </button>
           )}
 
@@ -81,8 +97,8 @@ export const DiffEditorView: React.FC<DiffEditorViewProps> = ({
         <DiffEditor
           original={original}
           modified={modified}
-          language={language}
-          theme="vs-dark"
+          language={resolvedLanguage}
+          theme="ojas-dark"
           options={{
             readOnly: true,
             renderSideBySide: true,

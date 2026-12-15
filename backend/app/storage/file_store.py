@@ -401,3 +401,101 @@ def get_all_workspace_files(project_id: str) -> Dict[str, str]:
                 logger.debug("Failed reading file %s: %s", full_path, e)
 
     return files_dict
+
+
+def create_folder(project_id: str, folder_path: str) -> str:
+    """Create a directory (and parents) inside the project workspace."""
+    project = get_project(project_id)
+    if not project:
+        raise KeyError(f"Project '{project_id}' not found.")
+
+    clean_path = folder_path.strip().replace("\\", "/").strip("/")
+    if not clean_path:
+        raise ValueError("Folder path cannot be empty.")
+
+    target = resolve_safe_path(project_id, clean_path)
+    if target.exists() and target.is_file():
+        raise ValueError(f"A file already exists at '{clean_path}'.")
+    target.mkdir(parents=True, exist_ok=True)
+    ws_dir = get_workspace_dir(project_id).resolve()
+    return str(target.relative_to(ws_dir)).replace("\\", "/")
+
+
+def get_workspace_folders(project_id: str) -> List[str]:
+    """Return sorted relative directory paths inside the project workspace."""
+    project = get_project(project_id)
+    if not project:
+        return []
+    ws_dir = get_workspace_dir(project_id).resolve()
+    if not ws_dir.exists():
+        return []
+    folders: List[str] = []
+    for root, dirs, _ in os.walk(ws_dir):
+        dirs[:] = [
+            d for d in sorted(dirs)
+            if d not in EXCLUDED_NAMES and not d.startswith(".") and d not in ("documents", "tests")
+        ]
+        for d in dirs:
+            full = Path(root) / d
+            folders.append(str(full.relative_to(ws_dir)).replace("\\", "/"))
+    return folders
+
+
+def delete_folder(project_id: str, folder_path: str) -> bool:
+    """Delete a directory and all its contents from the project workspace."""
+    project = get_project(project_id)
+    if not project:
+        raise KeyError(f"Project '{project_id}' not found.")
+
+    clean_path = folder_path.strip().replace("\\", "/").strip("/")
+    if not clean_path:
+        raise ValueError("Folder path cannot be empty.")
+
+    target = resolve_safe_path(project_id, clean_path)
+    ws_dir = get_workspace_dir(project_id).resolve()
+    if target == ws_dir:
+        raise ValueError("Cannot delete workspace root.")
+    if not target.exists():
+        raise FileNotFoundError(f"Folder '{clean_path}' not found.")
+    if not target.is_dir():
+        raise NotADirectoryError(f"'{clean_path}' is not a folder.")
+
+    shutil.rmtree(target)
+    return True
+
+
+def rename_entry(project_id: str, old_path: str, new_path: str) -> Dict[str, str]:
+    """Rename or move a file or folder inside the project workspace."""
+    project = get_project(project_id)
+    if not project:
+        raise KeyError(f"Project '{project_id}' not found.")
+
+    clean_old = old_path.strip().replace("\\", "/").strip("/")
+    clean_new = new_path.strip().replace("\\", "/").strip("/")
+    if not clean_old or not clean_new:
+        raise ValueError("Both old_path and new_path are required.")
+
+    src = resolve_safe_path(project_id, clean_old)
+    dst = resolve_safe_path(project_id, clean_new)
+    ws_dir = get_workspace_dir(project_id).resolve()
+    if src == ws_dir or dst == ws_dir:
+        raise ValueError("Cannot rename workspace root.")
+    if not src.exists():
+        raise FileNotFoundError(f"'{clean_old}' not found.")
+
+    is_case_only_rename = clean_old.lower() == clean_new.lower() and clean_old != clean_new
+    if dst.exists() and not is_case_only_rename:
+        raise ValueError(f"Target '{clean_new}' already exists.")
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if is_case_only_rename:
+        tmp_path = src.with_name(f".__ojas_ren_{os.getpid()}_{src.name}")
+        src.rename(tmp_path)
+        tmp_path.rename(dst)
+    else:
+        src.rename(dst)
+    return {
+        "old_path": str(src.relative_to(ws_dir)).replace("\\", "/"),
+        "new_path": str(dst.relative_to(ws_dir)).replace("\\", "/"),
+        "type": "directory" if dst.is_dir() else "file",
+    }

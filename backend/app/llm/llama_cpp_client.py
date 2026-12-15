@@ -114,6 +114,14 @@ class LlamaCppClient(LLMClient):
                     verbose=False,
                 )
 
+            try:
+                from llama_cpp import LlamaRAMCache  # type: ignore[import]
+
+                self._llm.set_cache(LlamaRAMCache(capacity_bytes=256 * 1024 * 1024))
+                logger.info("Prompt prefix KV cache enabled (256 MB RAM).")
+            except Exception as cache_exc:
+                logger.debug("LlamaRAMCache unavailable: %s", cache_exc)
+
             self._load_time_seconds = time.perf_counter() - t0
             self._context_size = settings.n_ctx
             self._last_error = None

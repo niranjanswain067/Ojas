@@ -19,8 +19,11 @@ interface SidebarProps {
   onSelectFile: (node: FileNode) => void;
   onSelectTest?: (filePath: string, functionName?: string | null) => void;
   onCreateFile?: (path: string) => void;
+  onCreateFolder?: (path: string) => void | Promise<void>;
   onUploadFiles?: (files: UploadedWorkspaceFile[]) => void | Promise<void>;
   onDeleteFile?: (path: string) => void;
+  onDeleteFolder?: (path: string) => void | Promise<void>;
+  onRenameEntry?: (oldPath: string, newPath: string, isDirectory: boolean) => void | Promise<void>;
   onRefreshFiles?: () => void;
 }
 
@@ -31,8 +34,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isLoadingFiles = false,
   onSelectFile,
   onCreateFile,
+  onCreateFolder,
   onUploadFiles,
   onDeleteFile,
+  onDeleteFolder,
+  onRenameEntry,
   onRefreshFiles,
 }) => {
   return (
@@ -57,8 +63,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           isLoading={isLoadingFiles}
           onSelectFile={onSelectFile}
           onCreateFile={onCreateFile}
+          onCreateFolder={onCreateFolder}
           onUploadFiles={onUploadFiles}
           onDeleteFile={onDeleteFile}
+          onDeleteFolder={onDeleteFolder}
+          onRenameEntry={onRenameEntry}
           onRefresh={onRefreshFiles}
         />
       </div>

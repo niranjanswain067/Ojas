@@ -1,13 +1,14 @@
 /**
  * BottomPanel component for Ojas Workspace.
- * Hosts live execution Logs.
+ * Hosts live execution Logs and an interactive Workspace Terminal.
  */
 
 import React from 'react';
-import { Terminal, ChevronUp, ChevronDown } from 'lucide-react';
+import { Terminal, SquareTerminal, ChevronUp, ChevronDown } from 'lucide-react';
 import type { BottomPanelTab } from '../../store/uiStore';
 import { useRunStore } from '../../store/runStore';
 import { LogView } from './LogView';
+import { TerminalView } from './TerminalView';
 
 interface BottomPanelProps {
   projectId?: string;
@@ -41,6 +42,19 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
             <Terminal className="w-3.5 h-3.5 text-sky-400" />
             <span>Logs</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => onTabChange('terminal')}
+            className={`flex items-center gap-1.5 px-3 h-full text-xs font-medium border-b-2 transition-colors ${
+              currentTab === 'terminal'
+                ? 'border-emerald-500 text-white bg-neutral-800/60'
+                : 'border-transparent text-neutral-400 hover:text-white'
+            }`}
+          >
+            <SquareTerminal className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Terminal</span>
+          </button>
         </div>
 
         <button
@@ -56,7 +70,11 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
       {/* Panel Content (Visible when open) */}
       {isOpen && (
         <div className="flex-1 overflow-y-auto p-2.5 font-mono text-xs">
-          <LogView logs={logs} />
+          {currentTab === 'terminal' ? (
+            <TerminalView projectId={projectId} />
+          ) : (
+            <LogView logs={logs} />
+          )}
         </div>
       )}
     </div>

@@ -31,6 +31,7 @@ except ImportError:
 from backend.app.schemas.development import DevelopmentPlan, FileSpec
 from backend.app.storage.file_store import (
     get_all_workspace_files,
+    get_workspace_folders,
     read_file,
     resolve_safe_path,
     write_file,
@@ -1132,7 +1133,12 @@ class Orchestrator:
 
             ws_files = get_all_workspace_files(project_id)
             ws_file_names = sorted(ws_files.keys())
-            ws_summary = ", ".join(ws_file_names) if ws_file_names else "(empty workspace)"
+            ws_folders = get_workspace_folders(project_id)
+            if len(ws_file_names) > 60:
+                ws_summary = ", ".join(ws_file_names[:60]) + f", ... (+{len(ws_file_names) - 60} more; use list_files/search_files)"
+            else:
+                ws_summary = ", ".join(ws_file_names) if ws_file_names else "(empty workspace)"
+            folders_summary = ", ".join(f"{d}/" for d in ws_folders[:40]) if ws_folders else "(none)"
 
             # Fast conversational path for simple greetings / small-talk (avoids 60s tool-schema overhead)
             cleaned_prompt = prompt.strip().lower()
@@ -1171,19 +1177,52 @@ class Orchestrator:
                 if prompt_path.is_file()
                 else "You are Ojas, an autonomous software agent with workspace and MCP tools."
             )
-            system_prompt = f"{system_prompt}\n\nCurrent files in workspace: {ws_summary}"
+            system_prompt = (
+                f"{system_prompt}\n\n"
+                f"Current folders in workspace: {folders_summary}\n"
+                f"Current files in workspace: {ws_summary}"
+            )
 
-            # Auto-attach referenced files (or small workspace for Q&A) so the agent
-            # can immediately read & understand them without extra round-trips.
+            # Smart file retrieval: preload explicitly referenced files, all files for small
+            # workspaces (<=4500 chars), or top keyword-ranked files for larger multi-folder projects.
             p_lower = prompt.lower()
-            preloaded_files: List[str] = [
+            explicit_files: List[str] = [
                 fp for fp in ws_file_names
                 if fp.lower() in p_lower or Path(fp).name.lower() in p_lower
             ]
-            if not preloaded_files and ws_file_names:
-                total_chars = sum(len(ws_files[fp]) for fp in ws_file_names)
-                if total_chars <= 4500:
-                    preloaded_files = list(ws_file_names)
+            total_chars = sum(len(ws_files[fp]) for fp in ws_file_names)
+            if total_chars <= 4500 and not explicit_files:
+                preloaded_files = list(ws_file_names)
+            elif explicit_files:
+                preloaded_files = list(explicit_files)
+            elif ws_file_names:
+                _stop_words = {
+                    "the", "and", "for", "with", "this", "that", "from", "into", "your",
+                    "please", "make", "create", "build", "builed", "update", "edit",
+                    "change", "fix", "add", "remove", "delete", "file", "files", "folder",
+                    "code", "project", "app", "application", "using", "what", "how", "why",
+                }
+                keywords = [
+                    kw for kw in re.findall(r"[a-zA-Z0-9_]{3,}", p_lower)
+                    if kw not in _stop_words
+                ]
+                scored: List[tuple[int, str]] = []
+                entry_names = {"index.html", "main.py", "app.py", "script.js", "style.css", "styles.css", "app.tsx"}
+                for fp in ws_file_names:
+                    fp_lower = fp.lower()
+                    content_lower = ws_files.get(fp, "").lower()
+                    score = 8 if Path(fp).name.lower() in entry_names else 0
+                    for kw in keywords:
+                        if kw in fp_lower:
+                            score += 30
+                        hits = content_lower.count(kw)
+                        if hits:
+                            score += min(25, hits * 5)
+                    scored.append((score, fp))
+                scored.sort(key=lambda item: (-item[0], len(ws_files.get(item[1], "")), item[1]))
+                preloaded_files = [fp for sc, fp in scored if sc > 0][:5] or [fp for _, fp in scored[:3]]
+            else:
+                preloaded_files = []
 
             preloaded_context = ""
             if preloaded_files:
@@ -1197,7 +1236,12 @@ class Orchestrator:
                     used_chars += len(content)
                     if used_chars >= 4500:
                         break
-                preloaded_context = "\n\n### Current Workspace File Contents\n" + "\n\n".join(chunks)
+                extra_note = (
+                    "\n(Other workspace files exist; call `read_file` or `search_files` if needed.)"
+                    if len(preloaded_files) < len(ws_file_names)
+                    else ""
+                )
+                preloaded_context = "\n\n### Current Workspace File Contents\n" + "\n\n".join(chunks) + extra_note
 
             messages: List[Dict[str, Any]] = [
                 {"role": "system", "content": f"{system_prompt}{preloaded_context}"},
@@ -1286,6 +1330,22 @@ class Orchestrator:
 
                 return list(extracted_map.items())
 
+            def _build_file_diff_payload(fp: str) -> Dict[str, Any]:
+                if fp not in ws_files:
+                    return {}
+                try:
+                    current_content = read_file(project_id, fp).content
+                except Exception:
+                    return {}
+                original_content = ws_files[fp]
+                if (
+                    original_content != current_content
+                    and len(original_content) <= 100_000
+                    and len(current_content) <= 100_000
+                ):
+                    return {"original": original_content, "modified": current_content}
+                return {}
+
             def _apply_labeled_file_blocks(blocks: List[tuple[str, str]], step_num: int) -> None:
                 nonlocal tests_verified_clean
                 for fp, code_body in blocks:
@@ -1305,6 +1365,7 @@ class Orchestrator:
                             "path": fp,
                             "action": "edited" if fp in ws_files else "created",
                             "status": "ast_ok" if res.success else "check_failed",
+                            **_build_file_diff_payload(fp),
                         },
                     )
                     self._publish(
@@ -1492,8 +1553,9 @@ class Orchestrator:
                                 "file",
                                 {
                                     "path": fp,
-                                    "action": "edited" if tc.name == "edit_file" else "created",
+                                    "action": "edited" if (tc.name == "edit_file" or fp in ws_files) else "created",
                                     "status": "ast_ok" if res.success else "check_failed",
+                                    **_build_file_diff_payload(fp),
                                 },
                             )
                     elif tc.name == "delete_file" and isinstance(tc.arguments, dict):
@@ -1522,7 +1584,7 @@ class Orchestrator:
                             },
                         )
 
-                    truncated_out = res.output if len(res.output) <= 4000 else f"{res.output[:4000]}\n... [truncated]"
+                    truncated_out = res.output if len(res.output) <= 2500 else f"{res.output[:2500]}\n... [truncated]"
                     self._publish(
                         r_id,
                         "tool_result",
