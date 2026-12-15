@@ -492,6 +492,43 @@ class DevelopmentAgent:
                 f"7. Only return the source code inside a single ```{md_tag} ... ``` markdown code block. Do NOT include introductory text or trailing explanations outside the code block."
             )
 
+        lang_name, header_comment, md_tag = self._get_file_language_info(file_spec.file_path)
+        ext = Path(file_spec.file_path).suffix.lower()
+
+        if ext in (".html", ".htm"):
+            coding_rules = (
+                "1. Write complete, valid, modern HTML5 markup starting with <!DOCTYPE html> through </html>.\n"
+                "2. Ensure semantic elements, clear layout structure, and link properly to stylesheets (e.g. <link rel=\"stylesheet\" href=\"styles.css\">) and scripts (e.g. <script src=\"script.js\"></script>).\n"
+                "3. Ensure all element IDs, classes, and button attributes (such as onclick or data attributes) match the styles and script functions.\n"
+                f"4. Place '{header_comment}' as the very first line of the file.\n"
+                f"5. Only return the source code inside a single ```{md_tag} ... ``` code block. Do NOT include introductory text or explanations outside the block."
+            )
+        elif ext == ".css":
+            coding_rules = (
+                "1. Write complete, clean, modern CSS3 styling.\n"
+                "2. For UI components (like calculators, cards, dashboards, forms), use CSS Grid or Flexbox for perfect alignment, centering, spacing, and sizing.\n"
+                "3. Style all elements thoroughly: container card, display input, button grid, hover/active states, and a cohesive modern color theme.\n"
+                f"4. Place '{header_comment}' as the very first line of the file.\n"
+                f"5. Only return the CSS inside a single ```{md_tag} ... ``` code block. Do NOT write Python code."
+            )
+        elif ext in (".js", ".jsx", ".ts", ".tsx"):
+            coding_rules = (
+                f"1. Write complete, modern {lang_name} (ES6+).\n"
+                "2. Implement full interactive functionality and DOM event handlers for all elements referenced in the HTML and specification.\n"
+                "3. Do NOT write Python code or use Python syntax (no 'def ', no 'self.', no 'pass', no 'ZeroDivisionError'). Use standard JavaScript syntax (functions, const/let, try/catch, Error).\n"
+                f"4. Place '{header_comment}' as the very first line of the file.\n"
+                f"5. Only return the source code inside a single ```{md_tag} ... ``` code block."
+            )
+        else:
+            coding_rules = (
+                "1. Write valid, idiomatic Python 3 code.\n"
+                "2. Include type hints (`typing` module) and descriptive docstrings for all classes, methods, and functions.\n"
+                "3. Every function and class must be fully implemented. NEVER use `# TODO`, `# Implement here`, or stub with `pass`.\n"
+                "4. Include robust input validation and appropriate error handling.\n"
+                f"5. Place '{header_comment}' as the top line of the file.\n"
+                f"6. Only return the source code inside a single ```{md_tag} ... ``` markdown code block. Do NOT include introductory text or trailing explanations outside the code block."
+            )
+
         base_prompt = (
             template.replace("{{language_role}}", f"{lang_name} software engineer")
             .replace("{{coding_rules}}", coding_rules)
