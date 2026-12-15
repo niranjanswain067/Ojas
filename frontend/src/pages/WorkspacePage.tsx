@@ -110,22 +110,30 @@ export const WorkspacePage: React.FC = () => {
     if (node.type === 'directory') return;
 
     const alreadyOpen = openFiles.find((f) => f.path === node.path);
-    if (alreadyOpen) {
+    if (alreadyOpen && alreadyOpen.isDirty) {
       setActiveFile(node.path);
       return;
     }
 
     try {
       const fileData = await getFileContent(projectId, node.path);
-      openFile({
-        path: node.path,
-        name: node.name,
-        language: fileData.language,
-        content: fileData.content,
-        isGenerated: fileData.is_generated,
-      });
+      if (alreadyOpen) {
+        updateFileContent(node.path, fileData.content);
+        markFileSaved(node.path);
+        setActiveFile(node.path);
+      } else {
+        openFile({
+          path: node.path,
+          name: node.name,
+          language: fileData.language,
+          content: fileData.content,
+          isGenerated: fileData.is_generated,
+        });
+      }
     } catch {
-      // In case of error reading file
+      if (alreadyOpen) {
+        setActiveFile(node.path);
+      }
     }
   };
 
@@ -168,6 +176,29 @@ export const WorkspacePage: React.FC = () => {
     }
   };
 
+  // Handle uploading one or more files into the workspace
+  const handleUploadFiles = async (files: Array<{ path: string; content: string }>) => {
+    try {
+      for (const file of files) {
+        await saveFile(projectId, file.path, file.content);
+      }
+      await queryClient.invalidateQueries({ queryKey: ['files', projectId] });
+      const first = files[0];
+      if (first) {
+        const res = await getFileContent(projectId, first.path);
+        const filename = first.path.split('/').pop() || first.path;
+        openFile({
+          path: first.path,
+          name: filename,
+          language: res.language,
+          content: res.content,
+        });
+      }
+    } catch {
+      // File upload error handled gracefully
+    }
+  };
+
   // Handle deleting a file
   const handleDeleteFile = async (filePath: string) => {
     try {
@@ -194,7 +225,7 @@ export const WorkspacePage: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full w-full bg-neutral-950 overflow-hidden">
+    <div className="flex flex-col flex-1 min-h-0 h-full w-full bg-neutral-950 overflow-hidden">
       {/* Workspace Top Mini-Bar */}
       <div className="flex items-center justify-between px-3 py-1.5 bg-neutral-900 border-b border-neutral-800 text-xs">
         <div className="flex items-center gap-2">
@@ -227,7 +258,7 @@ export const WorkspacePage: React.FC = () => {
       </div>
 
       {/* 4-Panel Resizable Workspace Layout */}
-      <div className="flex-1 overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-hidden">
         <PanelGroup direction="horizontal" autoSaveId={`ojas-ws-h-${projectId}`}>
           {/* Left Panel: Sidebar (Tabs: Docs, Code, Tests) */}
           <Panel defaultSize={20} minSize={15} maxSize={35}>
@@ -241,6 +272,7 @@ export const WorkspacePage: React.FC = () => {
               onSelectFile={handleSelectFile}
               onSelectTest={handleSelectTestOrBug}
               onCreateFile={handleCreateFile}
+              onUploadFiles={handleUploadFiles}
               onDeleteFile={handleDeleteFile}
               onRefreshFiles={() => refetchFiles()}
             />

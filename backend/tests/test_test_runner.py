@@ -87,3 +87,53 @@ def test_run_tests_no_test_files():
         assert res.success is True
         assert res.total == 0
         assert "No test files found" in res.summary
+
+
+def test_run_web_tests_calculator_catches_broken_and_passes_valid():
+    html = """<!DOCTYPE html>
+<html><body>
+  <input id="display" disabled>
+  <button onclick="clearDisplay()">C</button>
+  <button onclick="appendToDisplay('0')">0</button>
+  <button onclick="appendToDisplay('2')">2</button>
+  <button onclick="appendToDisplay('3')">3</button>
+  <button onclick="appendToDisplay('4')">4</button>
+  <button onclick="appendToDisplay('6')">6</button>
+  <button onclick="appendToDisplay('7')">7</button>
+  <button onclick="appendToDisplay('8')">8</button>
+  <button onclick="appendToDisplay('9')">9</button>
+  <button onclick="appendToDisplay('+')">+</button>
+  <button onclick="appendToDisplay('-')">-</button>
+  <button onclick="appendToDisplay('*')">*</button>
+  <button onclick="appendToDisplay('/')">/</button>
+  <button onclick="calculateResult()">=</button>
+</body></html>"""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        base = Path(tmpdir)
+        proj_dir = base / "calc_web"
+        proj_dir.mkdir()
+        (proj_dir / "index.html").write_text(html, encoding="utf-8")
+        (proj_dir / "script.js").write_text("function parseInput() {}", encoding="utf-8")
+
+        runner = TestRunner(workspace_base=base)
+        bad_res = runner.run_tests("calc_web")
+        assert bad_res.success is False
+        assert bad_res.failed >= 1
+
+        good_js = """
+function appendToDisplay(v) {
+  document.getElementById('display').value += v;
+}
+function clearDisplay() {
+  document.getElementById('display').value = '';
+}
+function calculateResult() {
+  const d = document.getElementById('display');
+  const val = Function('"use strict"; return (' + d.value + ')')();
+  d.value = Number.isFinite(val) ? String(val) : 'Error';
+}
+"""
+        (proj_dir / "script.js").write_text(good_js, encoding="utf-8")
+        good_res = runner.run_tests("calc_web")
+        assert good_res.success is True
+        assert good_res.passed == 3

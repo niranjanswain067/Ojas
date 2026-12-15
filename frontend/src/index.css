@@ -3,38 +3,59 @@
 @tailwind utilities;
 
 :root {
-  --bg: #FFFFFF;
-  --surface: #F5F7FA;
-  --border: #D5DBE3;
-  --text: #1B2430;
-  --muted: #5F6B7A;
-  --primary: #1F3A5F;
-  --primary-hover: #162a45;
-  --success: #2E7D32;
-  --warning: #B26A00;
-  --danger: #C62828;
-  --llm: #F8E3C5;
+  color-scheme: light;
+  --bg: 248 250 252;
+  --surface: 255 255 255;
+  --panel: 255 255 255;
+  --hover: 241 245 249;
+  --border: 226 232 240;
+  --text: 15 23 42;
+  --muted: 100 116 139;
+  --primary: 37 99 235;
+  --primary-hover: 29 78 216;
+  --success: 22 163 74;
+  --warning: 217 119 6;
+  --danger: 220 38 38;
+  --info: 2 132 199;
+  --llm: 248 227 197;
 }
 
 .dark {
-  --bg: #14181F;
-  --surface: #1C222B;
-  --border: #2D3541;
-  --text: #E6EAF0;
-  --muted: #98A3B3;
-  --primary: #6FA0E0;
-  --primary-hover: #8bb6ec;
-  --success: #66BB6A;
-  --warning: #FFB74D;
-  --danger: #EF5350;
-  --llm: #4A3A22;
+  color-scheme: dark;
+  --bg: 13 17 23;
+  --surface: 22 27 34;
+  --panel: 28 33 41;
+  --hover: 38 45 56;
+  --border: 48 54 61;
+  --text: 240 246 252;
+  --muted: 139 148 158;
+  --primary: 59 130 246;
+  --primary-hover: 96 165 250;
+  --success: 63 185 80;
+  --warning: 210 153 34;
+  --danger: 248 81 73;
+  --info: 88 166 255;
+  --llm: 74 58 34;
 }
 
 body {
   margin: 0;
-  background-color: var(--bg);
-  color: var(--text);
+  background-color: rgb(var(--bg));
+  color: rgb(var(--text));
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Fira Sans", "Droid Sans", "Helvetica Neue", sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+input,
+textarea,
+select {
+  background-color: rgb(var(--panel));
+  color: rgb(var(--text));
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: rgb(var(--muted));
+  opacity: 0.8;
 }

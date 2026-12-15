@@ -59,19 +59,26 @@ export interface PlanApproveResponse {
   message: string;
 }
 
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 /**
- * Start a new run (plan, develop, test, fix_loop).
+ * Start a new run (plan, develop, test, fix_loop, agent, edit, mcp_agent).
  */
 export async function startRun(
   projectId: string,
-  runType: 'plan' | 'develop' | 'test' | 'fix_loop',
+  runType: 'plan' | 'develop' | 'test' | 'fix_loop' | 'agent' | 'edit' | 'mcp_agent',
   prompt: string,
-  planText?: string
+  planText?: string,
+  history?: ChatTurn[]
 ): Promise<RunResponse> {
   return apiPost<RunResponse>(`/projects/${encodeURIComponent(projectId)}/runs`, {
     run_type: runType,
     prompt,
     plan_text: planText,
+    history,
   });
 }
 

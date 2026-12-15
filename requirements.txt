@@ -32,6 +32,7 @@ httpx==0.28.1
 annotated-types==0.8.0
 colorama==0.4.6
 iniconfig==2.3.1
+mcp==2.3.0
 packaging==26.3
 pluggy==1.7.0
 Pygments==2.21.0

@@ -46,6 +46,8 @@ export function subscribeRunEvents(
     "bug",
     "iteration",
     "plan_ready",
+    "tool_call",
+    "tool_result",
     "done",
     "error",
   ];

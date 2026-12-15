@@ -30,4 +30,10 @@ describe('StageStepper', () => {
     const svgs = container.querySelectorAll('svg');
     expect(svgs.length).toBeGreaterThanOrEqual(3);
   });
+
+  it('marks Done green when run completes at final stage index', () => {
+    const { container } = render(<StageStepper currentStageIndex={6} isRunActive={false} />);
+    const svgs = container.querySelectorAll('svg');
+    expect(svgs.length).toBe(STAGES.length);
+  });
 });

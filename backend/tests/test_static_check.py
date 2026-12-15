@@ -89,3 +89,48 @@ def test_check_result_to_prompt_message():
 def test_check_result_to_prompt_message_empty():
     result = CheckResult(passed=True, issues=[])
     assert result.to_prompt_message() == ""
+
+
+def test_check_js_html_contract_missing_handler_and_unknown_id():
+    html = """<!DOCTYPE html>
+<html><body>
+  <input id="display" disabled>
+  <button onclick="clearDisplay()">C</button>
+  <button onclick="appendToDisplay('7')">7</button>
+  <button onclick="calculateResult()">=</button>
+</body></html>"""
+    bad_js = """
+function parseInput() {
+  const el = document.getElementById('input1');
+  return el ? el.value : '';
+}
+"""
+    res = check_file(bad_js, "script.js", related_files={"index.html": html})
+    assert res.passed is False
+    codes = {issue.code for issue in res.issues}
+    assert "JS_MISSING_HTML_HANDLER" in codes
+    assert "JS_UNKNOWN_ELEMENT_ID" in codes
+
+
+def test_check_js_html_contract_valid():
+    html = """<!DOCTYPE html>
+<html><body>
+  <input id="display" disabled>
+  <button onclick="clearDisplay()">C</button>
+  <button onclick="appendToDisplay('7')">7</button>
+  <button onclick="calculateResult()">=</button>
+</body></html>"""
+    good_js = """
+function appendToDisplay(v) {
+  document.getElementById('display').value += v;
+}
+function clearDisplay() {
+  document.getElementById('display').value = '';
+}
+function calculateResult() {
+  const d = document.getElementById('display');
+  d.value = String(eval(d.value));
+}
+"""
+    res = check_file(good_js, "script.js", related_files={"index.html": html})
+    assert res.passed is True

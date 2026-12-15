@@ -1,39 +1,23 @@
 import React from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
 import {
   Folders,
   Code2,
-  FileBarChart2,
-  Settings as SettingsIcon,
   Sun,
   Moon,
   Laptop,
 } from 'lucide-react';
-import { apiGet } from '../../api/client';
-import type { HealthResponse } from '../../api/types';
 import { useTheme } from '../../app/providers';
-import { StatusChip } from './StatusChip';
 import { DisconnectedBanner } from './DisconnectedBanner';
 import { ToastContainer } from './ToastContainer';
 
 const NAV_ITEMS = [
   { label: 'Projects', to: '/projects', icon: Folders },
   { label: 'Workspace', to: '/workspace', icon: Code2 },
-  { label: 'Reports', to: '/reports', icon: FileBarChart2 },
-  { label: 'Settings', to: '/settings', icon: SettingsIcon },
 ];
 
 export const AppShell: React.FC = () => {
   const { theme, setTheme } = useTheme();
-
-  // Poll backend health every 30 seconds
-  const { data: health, isError } = useQuery<HealthResponse>({
-    queryKey: ['health'],
-    queryFn: () => apiGet<HealthResponse>('/health'),
-    refetchInterval: 30000,
-    retry: 1,
-  });
 
   const nextTheme = () => {
     if (theme === 'dark') setTheme('light');
@@ -47,49 +31,11 @@ export const AppShell: React.FC = () => {
     return <Laptop className="w-3.5 h-3.5" />;
   };
 
-  const getModelChip = () => {
-    if (isError) {
-      return (
-        <StatusChip
-          status="offline"
-          label="Backend Offline"
-          tooltip="Cannot reach http://127.0.0.1:8000/api/health"
-        />
-      );
-    }
-    if (!health) {
-      return (
-        <StatusChip
-          status="idle"
-          label="Checking..."
-          tooltip="Connecting to backend health service..."
-        />
-      );
-    }
-
-    const modelLabel = health.model_name
-      ? health.model_name.replace('.gguf', '')
-      : 'No Model Loaded';
-
-    return (
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-muted hidden sm:inline" title={health.model_name}>
-          Model: <strong className="text-text font-medium">{modelLabel}</strong>
-        </span>
-        <StatusChip
-          status={health.status}
-          label={health.status === 'healthy' ? 'Ready' : health.status}
-          tooltip={`v${health.version} - Status: ${health.status}`}
-        />
-      </div>
-    );
-  };
-
   const location = useLocation();
   const isWorkspace = location.pathname.startsWith('/workspace');
 
   return (
-    <div className="min-h-screen bg-bg text-text flex flex-col font-sans selection:bg-primary/20">
+    <div className={`${isWorkspace ? 'h-screen overflow-hidden' : 'min-h-screen'} bg-bg text-text flex flex-col font-sans selection:bg-primary/20`}>
       <DisconnectedBanner />
       {/* Top Navigation Bar */}
       <header className="h-14 border-b border-border bg-surface flex items-center justify-between px-4 sm:px-6 z-10 sticky top-0 shadow-sm">
@@ -99,16 +45,14 @@ export const AppShell: React.FC = () => {
             to="/projects"
             className="flex items-center gap-2.5 focus:outline-none group"
           >
-            <div className="h-7 w-7 rounded-lg bg-primary text-white flex items-center justify-center font-bold text-sm shadow-sm group-hover:opacity-90 transition-opacity">
-              O
-            </div>
-            <div className="flex flex-col">
-              <span className="font-bold text-sm tracking-tight leading-none text-text">
-                Ojas
-              </span>
-              <span className="text-[10px] text-muted leading-tight font-medium">
-                Autonomous Dev
-              </span>
+            <div className="p-[1.5px] rounded-xl bg-gradient-to-tr from-primary/70 via-sky-400/60 to-primary/70 shadow-sm group-hover:from-primary group-hover:via-sky-400 group-hover:to-primary group-hover:shadow-md transition-all shrink-0">
+              <div className="rounded-[10px] bg-bg/90 px-1.5 py-0.5 flex items-center justify-center">
+                <img
+                  src="/logo/Logo.png?v=2"
+                  alt="Ojas Logo"
+                  className="h-9 w-auto max-w-[170px] object-contain shrink-0 rounded-md"
+                />
+              </div>
             </div>
           </NavLink>
 
@@ -132,12 +76,8 @@ export const AppShell: React.FC = () => {
           </nav>
         </div>
 
-        {/* Right: Health Status & Theme Switcher */}
+        {/* Right: Theme Switcher */}
         <div className="flex items-center gap-3">
-          {getModelChip()}
-
-          <div className="h-4 w-px bg-border mx-1" />
-
           <button
             type="button"
             onClick={nextTheme}
@@ -151,7 +91,7 @@ export const AppShell: React.FC = () => {
       </header>
 
       {/* Main Outlet */}
-      <main className={`flex-1 flex flex-col w-full ${isWorkspace ? 'h-[calc(100vh-3.5rem)] overflow-hidden' : 'p-6 max-w-7xl mx-auto'}`}>
+      <main className={`flex-1 flex flex-col w-full ${isWorkspace ? 'min-h-0 overflow-hidden' : 'p-6 max-w-7xl mx-auto'}`}>
         <Outlet />
       </main>
       <ToastContainer />

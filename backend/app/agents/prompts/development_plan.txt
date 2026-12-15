@@ -7,6 +7,10 @@ Your task is to create a complete, ordered, step-by-step development plan for bu
 2. Order the files logically according to dependencies (e.g. data models/schemas first, utilities next, core business logic, services, then main/interfaces).
 3. Specify the exact file path, purpose, classes, functions, and dependencies for each file.
 4. Output MUST be a valid JSON object matching the schema below. Do not wrap in conversational text.
+5. If Existing Files in Workspace are listed below, REUSE and UPDATE those existing file paths whenever modifying or extending existing features. Do NOT create duplicate files.
+
+### Existing Files in Workspace
+{{existing_files}}
 
 ### Output JSON Schema
 ```json

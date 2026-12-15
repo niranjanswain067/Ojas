@@ -311,3 +311,74 @@ def divide(self, a: float, b: float) -> float:
 
     assert "raise ValueError(\"Cannot divide by zero\")" in fixed_code
     assert "divide" in fixed_code
+
+
+def test_edit_file():
+    edited_resp = """
+```python
+def add(a: int, b: int) -> int:
+    \"\"\"Add two numbers.\"\"\"
+    return a + b
+
+def subtract(a: int, b: int) -> int:
+    \"\"\"Subtract b from a.\"\"\"
+    return a - b
+```
+"""
+    client = MockLLMClient(responses=[edited_resp])
+    agent = DevelopmentAgent(llm_client=client)
+
+    current_code = "def add(a, b):\n    return a + b\n"
+    res = agent.edit_file(
+        file_path="calculator.py",
+        current_code=current_code,
+        user_request="Add subtract function",
+        other_files_context="",
+    )
+
+    assert res.is_generated is True
+    assert res.check_result.passed is True
+    assert "def subtract" in res.content
+    assert "def add" in res.content
+
+
+def test_generate_js_file_enforces_html_contract_and_retries():
+    html_code = """<!DOCTYPE html>
+<html><body>
+  <input id="display" disabled>
+  <button onclick="clearDisplay()">C</button>
+  <button onclick="appendToDisplay('2')">2</button>
+  <button onclick="calculateResult()">=</button>
+</body></html>"""
+    bad_js = "```javascript\nfunction parseInput() { return document.getElementById('wrong').value; }\n```"
+    good_js = """```javascript
+function appendToDisplay(v) { document.getElementById('display').value += v; }
+function clearDisplay() { document.getElementById('display').value = ''; }
+function calculateResult() {
+  const d = document.getElementById('display');
+  d.value = String(Function('"use strict"; return (' + d.value + ')')());
+}
+```"""
+    client = MockLLMClient(responses=[bad_js, good_js])
+    agent = DevelopmentAgent(llm_client=client)
+
+    spec = FileSpec(
+        file_path="script.js",
+        description="Calculator JS",
+        classes=[],
+        functions=["parseInput"],
+        dependencies=["index.html"],
+        order=3,
+    )
+    res = agent.generate_file(
+        spec,
+        existing_code=f"### Already generated: index.html\n```html\n{html_code}\n```",
+        max_retries=2,
+    )
+
+    assert res.check_result.passed is True
+    assert res.retry_count == 1
+    assert "appendToDisplay" in client.prompts_received[0]
+    assert "clearDisplay" in client.prompts_received[0]
+    assert "calculateResult" in client.prompts_received[0]
+    assert "JS_MISSING_HTML_HANDLER" in client.prompts_received[1]

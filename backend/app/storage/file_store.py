@@ -369,3 +369,35 @@ def delete_file(project_id: str, file_path: str) -> bool:
                 break
 
     return True
+
+
+def get_all_workspace_files(project_id: str) -> Dict[str, str]:
+    """
+    Recursively scan the workspace directory and return a dictionary of
+    {relative_file_path: file_content} for all readable code/text files,
+    ignoring excluded directories (.git, node_modules, __pycache__, etc.).
+    """
+    project = get_project(project_id)
+    if not project:
+        return {}
+
+    ws_dir = get_workspace_dir(project_id).resolve()
+    if not ws_dir.exists():
+        return {}
+
+    files_dict: Dict[str, str] = {}
+    for root, dirs, files in os.walk(ws_dir):
+        # Exclude directories in-place
+        dirs[:] = [d for d in dirs if d not in EXCLUDED_NAMES and not d.startswith(".")]
+        for f in sorted(files):
+            if f in EXCLUDED_NAMES or f.startswith("."):
+                continue
+            full_path = Path(root) / f
+            try:
+                rel_path = str(full_path.relative_to(ws_dir)).replace("\\", "/")
+                content = full_path.read_text(encoding="utf-8", errors="replace")
+                files_dict[rel_path] = content
+            except Exception as e:
+                logger.debug("Failed reading file %s: %s", full_path, e)
+
+    return files_dict

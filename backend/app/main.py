@@ -119,8 +119,13 @@ async def _lifespan(app: FastAPI):
 
     # ── 2. Initialise SQLite database ─────────────────────────────────
     try:
-        from backend.app.storage.db import init_database
+        from backend.app.storage.db import execute_query, init_database
         init_database()
+        # Clear any orphaned 'running' runs left behind by an earlier crash/restart
+        execute_query(
+            "UPDATE runs SET status = 'failed', stop_reason = 'server_restarted', "
+            "completed_at = COALESCE(completed_at, datetime('now')) WHERE status = 'running'"
+        )
         logger.info("Database initialised successfully.")
     except Exception:
         logger.exception("Database initialisation failed — continuing anyway.")
@@ -146,12 +151,25 @@ async def _lifespan(app: FastAPI):
         logger.exception("Unexpected error while loading LLM — running without model.")
         _llm_client = None
 
+    # ── 4. Connect configured MCP servers (non-fatal) ─────────────────
+    try:
+        from backend.app.mcp.client import get_mcp_manager
+        mcp_mgr = get_mcp_manager()
+        mcp_mgr.connect_all(timeout=15.0)
+    except Exception:
+        logger.exception("Failed connecting MCP servers on startup — continuing without external MCP tools.")
+
     logger.info("Startup complete. Serving on http://%s:%d", settings.host, settings.port)
 
     yield  # ← app is now running
 
     # ── Shutdown ───────────────────────────────────────────────────────
     logger.info("Ojas backend shutting down.")
+    try:
+        from backend.app.mcp.client import get_mcp_manager
+        get_mcp_manager().disconnect_all()
+    except Exception:
+        pass
     _llm_client = None
 
 
@@ -253,6 +271,7 @@ from backend.app.api.plan import router as plan_router  # noqa: E402
 from backend.app.api.tests import router as tests_router  # noqa: E402
 from backend.app.api.bugs import router as bugs_router  # noqa: E402
 from backend.app.api.reports import router as reports_router  # noqa: E402
+from backend.app.api.mcp import router as mcp_router  # noqa: E402
 
 app.include_router(health_router)
 app.include_router(projects_router)
@@ -267,6 +286,7 @@ app.include_router(plan_router)
 app.include_router(tests_router)
 app.include_router(bugs_router)
 app.include_router(reports_router)
+app.include_router(mcp_router)
 
 # ---------------------------------------------------------------------------
 # Serve built frontend with SPA client-side routing fallback

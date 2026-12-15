@@ -171,3 +171,32 @@ class TestProjectCRUD:
     def test_download_nonexistent_project_returns_404(self, client: TestClient):
         dl_res = client.get("/api/projects/non-existent-uuid-99999/download")
         assert dl_res.status_code == 404
+
+    def test_delete_all_projects(self, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        from backend.app.storage import db, project_store
+
+        test_db = tmp_path / "test_delete_all.db"
+        monkeypatch.setattr(db, "get_db_path", lambda: str(test_db))
+        db.init_database()
+        monkeypatch.setattr(
+            project_store,
+            "get_workspace_dir",
+            lambda pid: tmp_path / "workspace" / pid,
+        )
+        monkeypatch.setattr(
+            project_store,
+            "get_reports_dir",
+            lambda pid: tmp_path / "reports" / pid,
+        )
+
+        p1 = client.post("/api/projects", json={"name": "Bulk Del A"}).json()["id"]
+        p2 = client.post("/api/projects", json={"name": "Bulk Del B"}).json()["id"]
+        assert p1 != p2
+
+        res = client.delete("/api/projects")
+        assert res.status_code == 200
+        assert res.json()["deleted"] == 2
+
+        list_res = client.get("/api/projects")
+        assert list_res.status_code == 200
+        assert list_res.json()["total"] == 0

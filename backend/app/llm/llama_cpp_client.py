@@ -13,13 +13,18 @@ Usage
         print(tok, end="", flush=True)
 """
 
+import json
 import logging
 import threading
 import time
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Callable, Iterator
 
-from backend.app.llm.client import LLMClient
+from backend.app.llm.client import (
+    LLMClient,
+    ToolTurnResponse,
+    parse_tool_calls_from_message,
+)
 from backend.app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -85,14 +90,29 @@ class LlamaCppClient(LLMClient):
             logger.info("Loading model: %s", model_path)
             t0 = time.perf_counter()
 
-            self._llm = Llama(
-                model_path=str(model_path),
-                n_ctx=settings.n_ctx,
-                n_threads=settings.n_threads,
-                n_batch=settings.n_batch,
-                n_gpu_layers=settings.n_gpu_layers,
-                verbose=False,          # suppress llama.cpp C-level logs
-            )
+            try:
+                self._llm = Llama(
+                    model_path=str(model_path),
+                    n_ctx=settings.n_ctx,
+                    n_threads=settings.n_threads,
+                    n_threads_batch=settings.n_threads,
+                    n_batch=settings.n_batch,
+                    n_ubatch=min(512, settings.n_batch),
+                    n_gpu_layers=settings.n_gpu_layers,
+                    flash_attn=True,
+                    no_perf=True,
+                    verbose=False,
+                )
+            except Exception:
+                self._llm = Llama(
+                    model_path=str(model_path),
+                    n_ctx=settings.n_ctx,
+                    n_threads=settings.n_threads,
+                    n_threads_batch=settings.n_threads,
+                    n_batch=settings.n_batch,
+                    n_gpu_layers=settings.n_gpu_layers,
+                    verbose=False,
+                )
 
             self._load_time_seconds = time.perf_counter() - t0
             self._context_size = settings.n_ctx
@@ -158,6 +178,7 @@ class LlamaCppClient(LLMClient):
                     messages=[{"role": "user", "content": prompt}],
                     max_tokens=max_tokens,
                     temperature=temperature,
+                    repeat_penalty=1.15,
                     stop=stop,
                     stream=False,
                 )
@@ -243,6 +264,7 @@ class LlamaCppClient(LLMClient):
                     ],
                     max_tokens=max_tokens,
                     temperature=temperature,
+                    repeat_penalty=1.15,
                     stop=stop,
                     stream=False,
                 )
@@ -281,6 +303,7 @@ class LlamaCppClient(LLMClient):
                     ],
                     max_tokens=max_tokens,
                     temperature=temperature,
+                    repeat_penalty=1.15,
                     stop=stop,
                     stream=True,
                 )
@@ -295,5 +318,147 @@ class LlamaCppClient(LLMClient):
                 self._last_error = f"{type(exc).__name__}: {exc}"
                 logger.exception("stream_with_system() failed")
                 return
+
+    def generate_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_tokens: int = 2048,
+        temperature: float = 0.1,
+        on_token: Callable[[str], None] | None = None,
+    ) -> ToolTurnResponse:
+        """
+        Run one tool-calling chat turn via llama.cpp `create_chat_completion`.
+        Streams text tokens live via `on_token` when provided, and falls back
+        gracefully to `<tool_call>` prompt mode if the GGUF chat template
+        rejects native `tools` arguments.
+        """
+        if not self.is_loaded():
+            logger.warning("generate_with_tools() called but model is not loaded.")
+            return ToolTurnResponse(content="Model is not loaded.")
+
+        def _run_stream_or_blocking(call_kwargs: dict[str, Any]) -> dict[str, Any]:
+            if on_token is None:
+                resp = self._llm.create_chat_completion(**call_kwargs)  # type: ignore[union-attr]
+                return resp["choices"][0]["message"]
+
+            stream_kwargs = {**call_kwargs, "stream": True}
+            content_parts: list[str] = []
+            tc_accum: dict[int, dict[str, Any]] = {}
+            suppress_stream = False
+
+            for chunk in self._llm.create_chat_completion(**stream_kwargs):  # type: ignore[union-attr]
+                delta = chunk["choices"][0].get("delta", {})
+                tok = delta.get("content") or ""
+                if tok:
+                    content_parts.append(tok)
+                    joined_so_far = "".join(content_parts)
+                    if "<tool_call>" in joined_so_far:
+                        suppress_stream = True
+                    if not suppress_stream:
+                        on_token(tok)
+
+                for tc_delta in delta.get("tool_calls") or []:
+                    idx = int(tc_delta.get("index", 0))
+                    entry = tc_accum.setdefault(
+                        idx,
+                        {"id": tc_delta.get("id") or f"call_{idx}", "type": "function", "function": {"name": "", "arguments": ""}},
+                    )
+                    if tc_delta.get("id"):
+                        entry["id"] = tc_delta["id"]
+                    fn = tc_delta.get("function") or {}
+                    if fn.get("name"):
+                        entry["function"]["name"] += fn["name"]
+                    if fn.get("arguments"):
+                        entry["function"]["arguments"] += fn["arguments"]
+
+            msg_out: dict[str, Any] = {"content": "".join(content_parts)}
+            if tc_accum:
+                msg_out["tool_calls"] = [tc_accum[k] for k in sorted(tc_accum)]
+            return msg_out
+
+        with self._lock:
+            try:
+                tool_names = [t.get("function", {}).get("name", "") for t in tools if isinstance(t, dict)]
+                augmented_msgs = list(messages)
+                if tools and augmented_msgs and augmented_msgs[0].get("role") == "system":
+                    hint = (
+                        "\n\nAvailable tools: "
+                        f"{', '.join(n for n in tool_names if n)}. "
+                        'To call a tool, emit: <tool_call>{"name": "<tool_name>", "arguments": {<args>}}</tool_call>'
+                    )
+                    if "To call a tool, emit:" not in str(augmented_msgs[0].get("content", "")):
+                        augmented_msgs[0] = {
+                            **augmented_msgs[0],
+                            "content": f"{augmented_msgs[0].get('content', '')}{hint}",
+                        }
+
+                kwargs: dict[str, Any] = {
+                    "messages": augmented_msgs,
+                    "max_tokens": max_tokens,
+                    "temperature": temperature,
+                    "repeat_penalty": 1.15,
+                    "stop": ["Available tools:", "### TOOL CALL FORMAT"],
+                    "stream": False,
+                }
+                if tools:
+                    kwargs["tools"] = tools
+                    kwargs["tool_choice"] = "auto"
+
+                msg = _run_stream_or_blocking(kwargs)
+                return parse_tool_calls_from_message(msg)
+            except Exception as exc:
+                logger.warning(
+                    "Native create_chat_completion(tools=...) failed (%s); falling back to <tool_call> prompt mode.",
+                    exc,
+                )
+                try:
+                    tool_desc = json.dumps(tools, indent=2)
+                    fallback_msgs: list[dict[str, Any]] = []
+                    for m in messages:
+                        role = m.get("role", "user")
+                        if role == "tool":
+                            tname = m.get("name") or "tool"
+                            fallback_msgs.append(
+                                {
+                                    "role": "user",
+                                    "content": f"[TOOL RESULT ({tname})]:\n{m.get('content', '')}",
+                                }
+                            )
+                        elif role == "assistant" and m.get("tool_calls"):
+                            tc_json = json.dumps(m.get("tool_calls"))
+                            text = str(m.get("content") or "").strip()
+                            combined = f"{text}\n{tc_json}".strip()
+                            fallback_msgs.append({"role": "assistant", "content": combined})
+                        else:
+                            fallback_msgs.append({"role": role, "content": str(m.get("content") or "")})
+
+                    instruction = (
+                        "\n\n### AVAILABLE TOOLS\n"
+                        "To call a tool, respond ONLY with:\n"
+                        '<tool_call>{"name": "<tool_name>", "arguments": {<args>}}</tool_call>\n'
+                        f"Tools JSON:\n{tool_desc}"
+                    )
+                    if fallback_msgs and fallback_msgs[0].get("role") == "system":
+                        fallback_msgs[0] = {
+                            **fallback_msgs[0],
+                            "content": f"{fallback_msgs[0].get('content', '')}{instruction}",
+                        }
+                    else:
+                        fallback_msgs.insert(0, {"role": "system", "content": instruction.strip()})
+
+                    msg = _run_stream_or_blocking(
+                        {
+                            "messages": fallback_msgs,
+                            "max_tokens": max_tokens,
+                            "temperature": temperature,
+                            "stream": False,
+                        }
+                    )
+                    return parse_tool_calls_from_message(msg)
+                except Exception as fallback_exc:
+                    self._last_error = f"{type(fallback_exc).__name__}: {fallback_exc}"
+                    logger.exception("generate_with_tools() fallback failed")
+                    return ToolTurnResponse(content=f"LLM tool turn error: {fallback_exc}")
 
 

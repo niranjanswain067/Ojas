@@ -6,7 +6,122 @@ implement this interface so the rest of the codebase stays back-end agnostic.
 """
 
 from abc import ABC, abstractmethod
-from typing import Iterator
+from dataclasses import dataclass, field
+import json
+import re
+from typing import Any, Callable, Iterator
+import uuid
+
+
+@dataclass
+class ToolCallRequest:
+    """Normalized tool invocation emitted by an LLM turn."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ToolTurnResponse:
+    """Normalized assistant turn containing text content and/or tool calls."""
+
+    content: str = ""
+    tool_calls: list[ToolCallRequest] = field(default_factory=list)
+
+
+def _safe_parse_args(raw_args: Any) -> dict[str, Any]:
+    if isinstance(raw_args, dict):
+        return raw_args
+    if isinstance(raw_args, str):
+        try:
+            parsed = json.loads(raw_args.strip() or "{}")
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def parse_tool_calls_from_message(message: dict[str, Any]) -> ToolTurnResponse:
+    """
+    Parse structured OpenAI-style `tool_calls` OR Qwen/Hermes `<tool_call>{...}</tool_call>`
+    / fenced JSON tool calls from an assistant message dict.
+    """
+    raw_content = str(message.get("content") or "").strip()
+    parsed_calls: list[ToolCallRequest] = []
+
+    raw_tc_list = message.get("tool_calls") or []
+    if isinstance(raw_tc_list, list):
+        for tc in raw_tc_list:
+            if not isinstance(tc, dict):
+                continue
+            fn = tc.get("function") or {}
+            name = str(fn.get("name") or tc.get("name") or "").strip()
+            if name:
+                parsed_calls.append(
+                    ToolCallRequest(
+                        id=str(tc.get("id") or f"call_{uuid.uuid4().hex[:8]}"),
+                        name=name,
+                        arguments=_safe_parse_args(fn.get("arguments", tc.get("arguments"))),
+                    )
+                )
+
+    cleaned_content = raw_content
+    if not parsed_calls and raw_content:
+        # 1. Qwen/Hermes <tool_call>...</tool_call> tags
+        xml_matches = list(re.finditer(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", raw_content, re.DOTALL))
+        for m in xml_matches:
+            try:
+                obj = json.loads(m.group(1))
+                name = str(obj.get("name") or obj.get("tool") or "").strip()
+                if name:
+                    parsed_calls.append(
+                        ToolCallRequest(
+                            id=f"call_{uuid.uuid4().hex[:8]}",
+                            name=name,
+                            arguments=_safe_parse_args(obj.get("arguments", obj.get("parameters", {}))),
+                        )
+                    )
+            except Exception:
+                continue
+        if xml_matches:
+            cleaned_content = re.sub(r"<tool_call>.*?</tool_call>", "", raw_content, flags=re.DOTALL).strip()
+
+        # 2. Fallback: fenced JSON block or raw JSON {"name": "...", "arguments": {...}}
+        if not parsed_calls:
+            for fence in re.finditer(r"```(?:json)?\s*(\{.*?\})\s*```", raw_content, re.DOTALL):
+                try:
+                    obj = json.loads(fence.group(1))
+                    name = str(obj.get("name") or obj.get("tool") or "").strip()
+                    if name and ("arguments" in obj or "parameters" in obj):
+                        parsed_calls.append(
+                            ToolCallRequest(
+                                id=f"call_{uuid.uuid4().hex[:8]}",
+                                name=name,
+                                arguments=_safe_parse_args(obj.get("arguments", obj.get("parameters", {}))),
+                            )
+                        )
+                        cleaned_content = cleaned_content.replace(fence.group(0), "").strip()
+                except Exception:
+                    continue
+
+            if not parsed_calls and raw_content.startswith("{") and raw_content.endswith("}"):
+                try:
+                    obj = json.loads(raw_content)
+                    name = str(obj.get("name") or obj.get("tool") or "").strip()
+                    if name and ("arguments" in obj or "parameters" in obj):
+                        parsed_calls.append(
+                            ToolCallRequest(
+                                id=f"call_{uuid.uuid4().hex[:8]}",
+                                name=name,
+                                arguments=_safe_parse_args(obj.get("arguments", obj.get("parameters", {}))),
+                            )
+                        )
+                        cleaned_content = ""
+                except Exception:
+                    pass
+
+    return ToolTurnResponse(content=cleaned_content, tool_calls=parsed_calls)
 
 
 class LLMClient(ABC):
@@ -130,5 +245,33 @@ class LLMClient(ABC):
         prompt = f"<|system|>\n{system}\n<|user|>\n{user}\n<|assistant|>\n"
         yield from self.stream(prompt, max_tokens=max_tokens,
                                temperature=temperature, stop=stop)
+
+    def generate_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_tokens: int = 2048,
+        temperature: float = 0.1,
+        on_token: Callable[[str], None] | None = None,
+    ) -> ToolTurnResponse:
+        """
+        Execute a chat completion turn with tool definitions and return a
+        normalized ToolTurnResponse. Concrete implementations can override
+        this to use native tool-calling APIs.
+        """
+        tool_spec = json.dumps(tools, indent=2) if tools else "[]"
+        history_lines = [
+            f"Available tools (call by outputting <tool_call>{{\"name\": \"...\", \"arguments\": {{...}}}}</tool_call>):\n{tool_spec}"
+        ]
+        for msg in messages:
+            role = msg.get("role", "user").upper()
+            content = msg.get("content") or ""
+            history_lines.append(f"[{role}]\n{content}")
+        raw = self.generate(
+            "\n\n".join(history_lines),
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
+        return parse_tool_calls_from_message({"content": raw})
 
 

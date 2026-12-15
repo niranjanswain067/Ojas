@@ -8,7 +8,7 @@ import type { TestResult } from '../api/tests';
 import type { BugReport } from '../api/bugs';
 
 export type RunStatus = 'idle' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-export type RunType = 'plan' | 'develop' | 'test' | 'fix_loop' | null;
+export type RunType = 'plan' | 'develop' | 'test' | 'fix_loop' | 'agent' | 'edit' | 'mcp_agent' | null;
 
 export interface LogEntry {
   timestamp: string;
@@ -20,6 +20,22 @@ export interface DiffData {
   original: string;
   modified: string;
   filePath: string;
+}
+
+export interface ToolEventItem {
+  id: string;
+  tool: string;
+  argsPreview: string;
+  status: 'running' | 'done' | 'error';
+  outputPreview?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  tools: ToolEventItem[];
+  timestamp: string;
 }
 
 export interface RunState {
@@ -42,9 +58,15 @@ export interface RunState {
   diffData: DiffData | null;
   error: string | null;
   modelOutput: string;
+  chatMessages: ChatMessage[];
 
   // Actions
   startRun: (runId: string, runType: RunType, prompt?: string) => void;
+  addUserChatMessage: (content: string) => void;
+  appendAssistantChatText: (text: string) => void;
+  addChatToolCall: (tool: string, argsPreview: string) => void;
+  resolveChatToolResult: (tool: string, success: boolean, outputPreview: string) => void;
+  clearChatMessages: () => void;
   setStage: (stage: string, stageIndex?: number) => void;
   setActiveFile: (filePath: string | null) => void;
   setPlan: (planText: string | null) => void;
@@ -113,6 +135,97 @@ export const useRunStore = create<RunState>((set) => ({
   diffData: null,
   error: null,
   modelOutput: '',
+  chatMessages: [],
+
+  addUserChatMessage: (content: string) =>
+    set((state) => ({
+      chatMessages: [
+        ...state.chatMessages,
+        {
+          id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          role: 'user',
+          content,
+          tools: [],
+          timestamp: formatTimestamp(),
+        },
+        {
+          id: `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          role: 'assistant',
+          content: '',
+          tools: [],
+          timestamp: formatTimestamp(),
+        },
+      ],
+    })),
+
+  appendAssistantChatText: (text: string) =>
+    set((state) => {
+      const msgs = [...state.chatMessages];
+      const last = msgs[msgs.length - 1];
+      if (!last || last.role !== 'assistant') {
+        msgs.push({
+          id: `a_${Date.now()}`,
+          role: 'assistant',
+          content: text,
+          tools: [],
+          timestamp: formatTimestamp(),
+        });
+      } else {
+        msgs[msgs.length - 1] = {
+          ...last,
+          content: last.content ? `${last.content}${text}` : text,
+        };
+      }
+      return { chatMessages: msgs };
+    }),
+
+  addChatToolCall: (tool: string, argsPreview: string) =>
+    set((state) => {
+      const msgs = [...state.chatMessages];
+      let last = msgs[msgs.length - 1];
+      if (!last || last.role !== 'assistant') {
+        last = {
+          id: `a_${Date.now()}`,
+          role: 'assistant',
+          content: '',
+          tools: [],
+          timestamp: formatTimestamp(),
+        };
+        msgs.push(last);
+      }
+      const nextTool: ToolEventItem = {
+        id: `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        tool,
+        argsPreview,
+        status: 'running',
+      };
+      msgs[msgs.length - 1] = {
+        ...last,
+        tools: [...last.tools, nextTool],
+      };
+      return { chatMessages: msgs };
+    }),
+
+  resolveChatToolResult: (tool: string, success: boolean, outputPreview: string) =>
+    set((state) => {
+      const msgs = [...state.chatMessages];
+      const last = msgs[msgs.length - 1];
+      if (!last || last.role !== 'assistant') return {};
+      const tools = [...last.tools];
+      const idx = [...tools].reverse().findIndex((t) => t.tool === tool && t.status === 'running');
+      if (idx !== -1) {
+        const realIdx = tools.length - 1 - idx;
+        tools[realIdx] = {
+          ...tools[realIdx],
+          status: success ? 'done' : 'error',
+          outputPreview,
+        };
+      }
+      msgs[msgs.length - 1] = { ...last, tools };
+      return { chatMessages: msgs };
+    }),
+
+  clearChatMessages: () => set({ chatMessages: [] }),
 
   startRun: (runId: string, runType: RunType, prompt?: string) =>
     set((state) => ({

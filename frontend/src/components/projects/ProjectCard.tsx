@@ -2,13 +2,9 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
-  BookOpen,
-  Bug,
   Calendar,
   CheckCircle2,
   Download,
-  FileCode,
-  FileText,
   Loader2,
   Play,
   Trash2,
@@ -99,45 +95,6 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({ project, onDelete }) =
             </p>
           </div>
           <div className="shrink-0">{getStatusBadge(project.status)}</div>
-        </div>
-
-        {/* Stats Grid */}
-        <div className="grid grid-cols-4 gap-2 mt-4 pt-3.5 border-t border-border/60">
-          <div className="flex flex-col items-center p-1.5 rounded bg-bg/50">
-            <span className="text-muted flex items-center gap-1 text-[10px]">
-              <FileText className="w-3 h-3" /> Docs
-            </span>
-            <span className="text-xs font-semibold text-text mt-0.5">
-              {project.document_count || 0}
-            </span>
-          </div>
-
-          <div className="flex flex-col items-center p-1.5 rounded bg-bg/50">
-            <span className="text-muted flex items-center gap-1 text-[10px]">
-              <BookOpen className="w-3 h-3" /> Reqs
-            </span>
-            <span className="text-xs font-semibold text-text mt-0.5">
-              {project.requirement_count || 0}
-            </span>
-          </div>
-
-          <div className="flex flex-col items-center p-1.5 rounded bg-bg/50">
-            <span className="text-muted flex items-center gap-1 text-[10px]">
-              <FileCode className="w-3 h-3" /> Tests
-            </span>
-            <span className="text-xs font-semibold text-text mt-0.5">
-              {project.test_case_count || project.test_count || 0}
-            </span>
-          </div>
-
-          <div className="flex flex-col items-center p-1.5 rounded bg-bg/50">
-            <span className="text-muted flex items-center gap-1 text-[10px]">
-              <Bug className="w-3 h-3" /> Bugs
-            </span>
-            <span className="text-xs font-semibold text-text mt-0.5">
-              {project.bug_count || 0}
-            </span>
-          </div>
         </div>
       </div>
 
