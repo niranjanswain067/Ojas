@@ -445,6 +445,31 @@ def test_orchestrator_run_mcp_agent_infers_unlabeled_web_blocks_with_typo_prompt
         delete_project(project_id)
 
 
+def test_orchestrator_run_mcp_agent_smart_file_retrieval_large_project():
+    from backend.app.storage.file_store import write_file as fs_write
+
+    proj = create_project("MCP Smart Retrieval Test")
+    project_id = proj["id"]
+    try:
+        # Create a >4500 char multi-folder project where only one nested file handles billing/invoice
+        filler = "# filler line\n" * 200
+        fs_write(project_id, "src/utils/helpers.py", filler)
+        fs_write(project_id, "src/ui/dashboard.py", filler)
+        fs_write(project_id, "src/billing/invoice.py", "def calculate_invoice_total(amount):\n    return amount * 1.18\n")
+
+        llm = _MockToolLLM([ToolTurnResponse(content="calculate_invoice_total multiplies amount by 1.18.", tool_calls=[])])
+        mgr = McpClientManager(config_path=Path(tempfile.gettempdir()) / f"mcp_{uuid.uuid4().hex}.json")
+        orch = Orchestrator(llm_client=llm, task_manager=TaskManager(), event_bus=EventBus(), mcp_manager=mgr)
+
+        res = orch.run_mcp_agent(project_id, prompt="How does invoice calculation work?")
+        assert res.success is True
+        sys_msg = llm.received_messages[0][0]["content"]
+        assert "src/billing/invoice.py" in sys_msg
+        assert "calculate_invoice_total" in sys_msg
+    finally:
+        delete_project(project_id)
+
+
 def test_orchestrator_run_mcp_agent_targeted_edit_file_preserves_existing():
     from backend.app.storage.file_store import read_file as fs_read, write_file as fs_write
 

@@ -11,10 +11,10 @@ import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { Code2, ArrowRight, Download, Loader2 } from 'lucide-react';
+import { Code2, ArrowRight, CheckCheck, Columns2, Download, Eye, GitCompare, Loader2 } from 'lucide-react';
 
 import { getProject, downloadProjectZip } from '../api/projects';
-import { getFileTree, getFileContent, saveFile, deleteFile } from '../api/files';
+import { getFileTree, getFileContent, saveFile, deleteFile, createFolder, deleteFolder, renameEntry } from '../api/files';
 import type { FileNode } from '../api/types';
 import { useUIStore } from '../store/uiStore';
 import { useRunStore } from '../store/runStore';
@@ -23,6 +23,7 @@ import { Sidebar } from '../components/workspace/Sidebar';
 import { EditorTabs } from '../components/editor/EditorTabs';
 import { CodeEditor } from '../components/editor/CodeEditor';
 import { DiffEditorView } from '../components/editor/DiffEditorView';
+import { WebPreview } from '../components/editor/WebPreview';
 import { RunPanel } from '../components/workspace/RunPanel';
 import { BottomPanel } from '../components/workspace/BottomPanel';
 import { EmptyState } from '../components/shared/EmptyState';
@@ -34,9 +35,12 @@ export const WorkspacePage: React.FC = () => {
 
   const [isSaving, setIsSaving] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [centerViewMode, setCenterViewMode] = useState<'code' | 'split' | 'preview'>('code');
+  const [previewRevision, setPreviewRevision] = useState(0);
 
   // Run store state
-  const { diffData, setDiffData } = useRunStore();
+  const { diffData, setDiffData, pendingDiffs, removePendingDiff, clearPendingDiffs } = useRunStore();
+  const pendingDiffList = Object.values(pendingDiffs);
 
   const handleDownloadProject = async () => {
     if (!projectId || isDownloading) return;
@@ -77,6 +81,7 @@ export const WorkspacePage: React.FC = () => {
   // Fetch workspace file tree
   const {
     data: fileTreeData,
+    dataUpdatedAt: fileTreeUpdatedAt,
     isLoading: isLoadingFiles,
     refetch: refetchFiles,
   } = useQuery({
@@ -176,6 +181,16 @@ export const WorkspacePage: React.FC = () => {
     }
   };
 
+  // Handle creating a new folder
+  const handleCreateFolder = async (folderPath: string) => {
+    try {
+      await createFolder(projectId, folderPath);
+      await queryClient.invalidateQueries({ queryKey: ['files', projectId] });
+    } catch {
+      // Folder creation error handled gracefully
+    }
+  };
+
   // Handle uploading one or more files into the workspace
   const handleUploadFiles = async (files: Array<{ path: string; content: string }>) => {
     try {
@@ -210,6 +225,60 @@ export const WorkspacePage: React.FC = () => {
     }
   };
 
+  // Handle deleting a folder
+  const handleDeleteFolder = async (folderPath: string) => {
+    try {
+      await deleteFolder(projectId, folderPath);
+      const prefix = folderPath.replace(/\/+$/, '') + '/';
+      useUIStore
+        .getState()
+        .openFiles.filter((f) => f.path === folderPath || f.path.startsWith(prefix))
+        .forEach((f) => closeFile(f.path));
+      await queryClient.invalidateQueries({ queryKey: ['files', projectId] });
+    } catch {
+      // Folder deletion error handled gracefully
+    }
+  };
+
+  // Handle renaming a file or folder
+  const handleRenameEntry = async (
+    oldPath: string,
+    newPath: string,
+    isDirectory: boolean
+  ) => {
+    await renameEntry(projectId, oldPath, newPath);
+    const ui = useUIStore.getState();
+    if (isDirectory) {
+      const prefix = oldPath.replace(/\/+$/, '') + '/';
+      const newPrefix = newPath.replace(/\/+$/, '') + '/';
+      const affected = ui.openFiles.filter((f) => f.path.startsWith(prefix));
+      for (const tab of affected) {
+        const updatedPath = newPrefix + tab.path.slice(prefix.length);
+        closeFile(tab.path);
+        openFile({
+          path: updatedPath,
+          name: updatedPath.split('/').pop() || updatedPath,
+          language: tab.language,
+          content: tab.content,
+          isGenerated: tab.isGenerated,
+        });
+      }
+    } else {
+      const existing = ui.openFiles.find((f) => f.path === oldPath);
+      if (existing) {
+        closeFile(oldPath);
+        openFile({
+          path: newPath,
+          name: newPath.split('/').pop() || newPath,
+          language: existing.language,
+          content: existing.content,
+          isGenerated: existing.isGenerated,
+        });
+      }
+    }
+    await queryClient.invalidateQueries({ queryKey: ['files', projectId] });
+  };
+
   // Handle saving the currently active file
   const handleSaveActiveFile = async () => {
     if (!activeFile || isSaving) return;
@@ -219,6 +288,7 @@ export const WorkspacePage: React.FC = () => {
       await saveFile(projectId, activeFile.path, activeFile.content);
       markFileSaved(activeFile.path);
       await queryClient.invalidateQueries({ queryKey: ['files', projectId] });
+      setPreviewRevision((r) => r + 1);
     } finally {
       setIsSaving(false);
     }
@@ -239,6 +309,48 @@ export const WorkspacePage: React.FC = () => {
           )}
         </div>
         <div className="flex items-center gap-2">
+          <div className="inline-flex items-center rounded bg-neutral-800 p-0.5 border border-neutral-700/70">
+            <button
+              type="button"
+              onClick={() => setCenterViewMode('code')}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                centerViewMode === 'code'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-neutral-300 hover:text-white'
+              }`}
+              title="Code Editor only"
+            >
+              <Code2 className="w-3 h-3" />
+              <span>Code</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCenterViewMode('split')}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                centerViewMode === 'split'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-neutral-300 hover:text-white'
+              }`}
+              title="Code + Live Preview side-by-side"
+            >
+              <Columns2 className="w-3 h-3" />
+              <span>Split</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCenterViewMode('preview')}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                centerViewMode === 'preview'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-neutral-300 hover:text-white'
+              }`}
+              title="Live Web Preview"
+            >
+              <Eye className="w-3 h-3" />
+              <span>Preview</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={handleDownloadProject}
@@ -272,8 +384,11 @@ export const WorkspacePage: React.FC = () => {
               onSelectFile={handleSelectFile}
               onSelectTest={handleSelectTestOrBug}
               onCreateFile={handleCreateFile}
+              onCreateFolder={handleCreateFolder}
               onUploadFiles={handleUploadFiles}
               onDeleteFile={handleDeleteFile}
+              onDeleteFolder={handleDeleteFolder}
+              onRenameEntry={handleRenameEntry}
               onRefreshFiles={() => refetchFiles()}
             />
           </Panel>
@@ -292,6 +407,39 @@ export const WorkspacePage: React.FC = () => {
                     onSelectTab={setActiveFile}
                     onCloseTab={closeFile}
                   />
+                  {pendingDiffList.length > 0 && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-1 bg-sky-950/40 border-b border-sky-800/50 text-[11px]">
+                      <div className="flex items-center gap-1.5 overflow-x-auto">
+                        <GitCompare className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                        <span className="text-sky-200 font-medium shrink-0">
+                          AI Edits ({pendingDiffList.length}):
+                        </span>
+                        {pendingDiffList.map((d) => (
+                          <button
+                            key={d.filePath}
+                            type="button"
+                            onClick={() => setDiffData(d)}
+                            className={`px-2 py-0.5 rounded font-mono transition-colors shrink-0 ${
+                              diffData?.filePath === d.filePath
+                                ? 'bg-sky-600 text-white'
+                                : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700'
+                            }`}
+                          >
+                            {d.filePath}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => clearPendingDiffs()}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/80 hover:bg-emerald-600 text-white font-medium shrink-0"
+                        title="Accept all AI edits"
+                      >
+                        <CheckCheck className="w-3 h-3" />
+                        <span>Accept All</span>
+                      </button>
+                    </div>
+                  )}
                   <div className="flex-1 overflow-hidden">
                     {diffData ? (
                       <DiffEditorView
@@ -304,13 +452,53 @@ export const WorkspacePage: React.FC = () => {
                             updateFileContent(diffData.filePath, diffData.modified);
                             markFileSaved(diffData.filePath);
                             await queryClient.invalidateQueries({ queryKey: ['files', projectId] });
+                            setPreviewRevision((r) => r + 1);
                           } finally {
-                            setDiffData(null);
+                            removePendingDiff(diffData.filePath);
                           }
                         }}
-                        onReject={() => setDiffData(null)}
+                        onReject={async () => {
+                          try {
+                            await saveFile(projectId, diffData.filePath, diffData.original);
+                            updateFileContent(diffData.filePath, diffData.original);
+                            markFileSaved(diffData.filePath);
+                            await queryClient.invalidateQueries({ queryKey: ['files', projectId] });
+                            setPreviewRevision((r) => r + 1);
+                          } finally {
+                            removePendingDiff(diffData.filePath);
+                          }
+                        }}
                         onClose={() => setDiffData(null)}
                       />
+                    ) : centerViewMode === 'preview' ? (
+                      <WebPreview
+                        projectId={projectId}
+                        fileTree={fileTreeData?.tree ?? []}
+                        activeFilePath={activeFilePath}
+                        revision={previewRevision + fileTreeUpdatedAt}
+                      />
+                    ) : centerViewMode === 'split' ? (
+                      <PanelGroup direction="horizontal" autoSaveId={`ojas-ws-split-${projectId}`}>
+                        <Panel defaultSize={50} minSize={25}>
+                          <CodeEditor
+                            activeFile={activeFile}
+                            onChangeContent={(content) =>
+                              activeFile && updateFileContent(activeFile.path, content)
+                            }
+                            onSaveFile={handleSaveActiveFile}
+                            isSaving={isSaving}
+                          />
+                        </Panel>
+                        <PanelResizeHandle className="w-1 bg-neutral-800 hover:bg-sky-500/80 active:bg-sky-500 transition-colors cursor-col-resize select-none" />
+                        <Panel defaultSize={50} minSize={25}>
+                          <WebPreview
+                            projectId={projectId}
+                            fileTree={fileTreeData?.tree ?? []}
+                            activeFilePath={activeFilePath}
+                            revision={previewRevision + fileTreeUpdatedAt}
+                          />
+                        </Panel>
+                      </PanelGroup>
                     ) : (
                       <CodeEditor
                         activeFile={activeFile}

@@ -11,6 +11,7 @@ from backend.app.schemas.mcp import McpCallResult, McpToolSchema
 from backend.app.storage.file_store import (
     delete_file as fs_delete_file,
     get_all_workspace_files,
+    get_workspace_folders,
     read_file as fs_read_file,
     resolve_safe_path,
     write_file as fs_write_file,
@@ -166,10 +167,15 @@ class BuiltinWorkspaceTools:
 
     def _tool_list_files(self, args: Dict[str, Any]) -> McpCallResult:
         files = get_all_workspace_files(self.project_id)
-        if not files:
+        folders = get_workspace_folders(self.project_id)
+        if not files and not folders:
             return McpCallResult(tool_name="list_files", success=True, output="Workspace is currently empty (0 files).")
-        lines = [f"- {path} ({len(content)} chars)" for path, content in sorted(files.items())]
-        return McpCallResult(tool_name="list_files", success=True, output="\n".join(lines))
+        parts: List[str] = []
+        if folders:
+            parts.append("Folders:\n" + "\n".join(f"- {d}/" for d in folders))
+        if files:
+            parts.append("Files:\n" + "\n".join(f"- {path} ({len(content)} chars)" for path, content in sorted(files.items())))
+        return McpCallResult(tool_name="list_files", success=True, output="\n\n".join(parts))
 
     def _tool_read_file(self, args: Dict[str, Any]) -> McpCallResult:
         fp = str(args.get("file_path") or "").strip()

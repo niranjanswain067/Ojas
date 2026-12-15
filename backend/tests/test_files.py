@@ -213,3 +213,85 @@ def test_path_traversal_attacks_blocked(client, sample_project):
     # Traversal in delete
     resp = client.delete(f"/api/projects/{pid}/files/..%2F..%2Fmalicious.txt")
     assert resp.status_code == 400
+
+
+def test_create_folder_and_agent_folder_access(client, sample_project):
+    from backend.app.mcp.builtin_tools import BuiltinWorkspaceTools
+
+    pid = sample_project["id"]
+    resp = client.post(f"/api/projects/{pid}/folders", json={"path": "my_app/src"})
+    assert resp.status_code == 201
+    assert resp.json()["path"] == "my_app/src"
+    assert (get_workspace_dir(pid) / "my_app" / "src").is_dir()
+
+    tools = BuiltinWorkspaceTools(pid)
+    list_res = tools.execute("list_files", {})
+    assert list_res.success is True
+    assert "my_app/" in list_res.output
+    assert "my_app/src/" in list_res.output
+
+    write_res = tools.execute("write_file", {"file_path": "my_app/src/app.py", "content": "x = 1\n"})
+    assert write_res.success is True
+
+    read_res = tools.execute("read_file", {"file_path": "my_app/src/app.py"})
+    assert read_res.success is True
+    assert "x = 1" in read_res.output
+
+    # Rename file inside folder
+    ren_file = client.patch(
+        f"/api/projects/{pid}/rename",
+        json={"old_path": "my_app/src/app.py", "new_path": "my_app/src/main.py"},
+    )
+    assert ren_file.status_code == 200
+    assert ren_file.json()["new_path"] == "my_app/src/main.py"
+    assert (get_workspace_dir(pid) / "my_app" / "src" / "main.py").is_file()
+
+    # Rename folder
+    ren_dir = client.patch(
+        f"/api/projects/{pid}/rename",
+        json={"old_path": "my_app", "new_path": "renamed_app"},
+    )
+    assert ren_dir.status_code == 200
+    assert ren_dir.json()["type"] == "directory"
+    assert (get_workspace_dir(pid) / "renamed_app" / "src" / "main.py").is_file()
+
+    # Delete folder
+    del_dir = client.delete(f"/api/projects/{pid}/folders/renamed_app")
+    assert del_dir.status_code == 204
+    assert not (get_workspace_dir(pid) / "renamed_app").exists()
+
+
+def test_preview_serves_html_css_js_with_mime_types(client, sample_project):
+    pid = sample_project["id"]
+    client.put(
+        f"/api/projects/{pid}/files/web/index.html",
+        json={"content": "<!DOCTYPE html><html><link rel='stylesheet' href='style.css'><body>Hi</body></html>"},
+    )
+    client.put(
+        f"/api/projects/{pid}/files/web/style.css",
+        json={"content": "body { color: red; }"},
+    )
+
+    html_resp = client.get(f"/api/projects/{pid}/preview/web/index.html")
+    assert html_resp.status_code == 200
+    assert "text/html" in html_resp.headers["content-type"]
+    assert "<!DOCTYPE html>" in html_resp.text
+
+    css_resp = client.get(f"/api/projects/{pid}/preview/web/style.css")
+    assert css_resp.status_code == 200
+    assert "text/css" in css_resp.headers["content-type"]
+    assert "color: red" in css_resp.text
+
+
+def test_terminal_exec_runs_in_workspace_and_blocks_unsafe(client, sample_project):
+    pid = sample_project["id"]
+    client.put(f"/api/projects/{pid}/files/hello.py", json={"content": "print('hello_from_ws')\n"})
+
+    exec_resp = client.post(f"/api/projects/{pid}/terminal/exec", json={"command": "python hello.py"})
+    assert exec_resp.status_code == 200
+    data = exec_resp.json()
+    assert data["exit_code"] == 0
+    assert "hello_from_ws" in data["stdout"]
+
+    blocked = client.post(f"/api/projects/{pid}/terminal/exec", json={"command": "shutdown /s"})
+    assert blocked.status_code == 400

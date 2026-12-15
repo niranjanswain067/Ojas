@@ -16,7 +16,7 @@ export interface OpenFile {
 }
 
 export type SidebarTab = 'docs' | 'code' | 'tests';
-export type BottomPanelTab = 'logs' | 'tests' | 'bugs' | 'model';
+export type BottomPanelTab = 'logs' | 'terminal' | 'tests' | 'bugs' | 'model';
 
 export interface UIState {
   openFiles: OpenFile[];

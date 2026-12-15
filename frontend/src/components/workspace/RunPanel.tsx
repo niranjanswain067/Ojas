@@ -129,6 +129,17 @@ export const RunPanel: React.FC<RunPanelProps> = ({ projectId = 'default-project
             } else if (data.action === 'created' || data.action === 'edited' || data.action === 'fixed') {
               addGeneratedFile(data.path);
               addLog(`${data.action === 'edited' ? 'Edited' : data.action === 'fixed' ? 'Fixed' : 'Created'} file: ${data.path} (${data.status || 'ast_ok'})`, 'info');
+              if (
+                typeof data.original === 'string' &&
+                typeof data.modified === 'string' &&
+                data.original !== data.modified
+              ) {
+                useRunStore.getState().upsertPendingDiff({
+                  filePath: data.path,
+                  original: data.original,
+                  modified: data.modified,
+                });
+              }
               void syncEditorFileFromDisk(data.path);
               queryClient.invalidateQueries({ queryKey: ['files', projectId] });
             } else {

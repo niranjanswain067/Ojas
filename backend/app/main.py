@@ -260,7 +260,7 @@ async def internal_error_handler(request: Request, exc) -> JSONResponse:
 
 from backend.app.api.health import router as health_router  # noqa: E402
 from backend.app.api.projects import router as projects_router  # noqa: E402
-from backend.app.api.files import router as files_router  # noqa: E402
+from backend.app.api.files import folders_router, preview_router, rename_router, terminal_router, router as files_router  # noqa: E402
 from backend.app.api.settings import router as settings_router  # noqa: E402
 from backend.app.api.sse import router as sse_router  # noqa: E402
 from backend.app.api.documents import router as documents_router  # noqa: E402
@@ -276,6 +276,10 @@ from backend.app.api.mcp import router as mcp_router  # noqa: E402
 app.include_router(health_router)
 app.include_router(projects_router)
 app.include_router(files_router)
+app.include_router(folders_router)
+app.include_router(rename_router)
+app.include_router(preview_router)
+app.include_router(terminal_router)
 app.include_router(settings_router)
 app.include_router(sse_router)
 app.include_router(documents_router)

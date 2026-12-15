@@ -56,6 +56,7 @@ export interface RunState {
   fixLoopStopReason: string | null;
   failingTestsCount: number;
   diffData: DiffData | null;
+  pendingDiffs: Record<string, DiffData>;
   error: string | null;
   modelOutput: string;
   chatMessages: ChatMessage[];
@@ -78,6 +79,9 @@ export interface RunState {
   setBugReports: (bugs: BugReport[]) => void;
   addBugReport: (bug: BugReport) => void;
   setDiffData: (diff: DiffData | null) => void;
+  upsertPendingDiff: (diff: DiffData) => void;
+  removePendingDiff: (filePath: string) => void;
+  clearPendingDiffs: () => void;
   setFixLoopStopReason: (reason: string | null) => void;
   setIteration: (iteration: number) => void;
   appendModelOutput: (token: string) => void;
@@ -133,6 +137,7 @@ export const useRunStore = create<RunState>((set) => ({
   fixLoopStopReason: null,
   failingTestsCount: 0,
   diffData: null,
+  pendingDiffs: {},
   error: null,
   modelOutput: '',
   chatMessages: [],
@@ -310,6 +315,24 @@ export const useRunStore = create<RunState>((set) => ({
 
   setDiffData: (diff: DiffData | null) => set({ diffData: diff }),
 
+  upsertPendingDiff: (diff: DiffData) =>
+    set((state) => ({
+      pendingDiffs: { ...state.pendingDiffs, [diff.filePath]: diff },
+      diffData: state.diffData ?? diff,
+    })),
+
+  removePendingDiff: (filePath: string) =>
+    set((state) => {
+      const next = { ...state.pendingDiffs };
+      delete next[filePath];
+      const remaining = Object.values(next);
+      const nextDiff =
+        state.diffData?.filePath === filePath ? remaining[0] ?? null : state.diffData;
+      return { pendingDiffs: next, diffData: nextDiff };
+    }),
+
+  clearPendingDiffs: () => set({ pendingDiffs: {}, diffData: null }),
+
   setFixLoopStopReason: (reason: string | null) => set({ fixLoopStopReason: reason }),
 
   setIteration: (iteration: number) => set({ iteration }),
@@ -351,6 +374,7 @@ export const useRunStore = create<RunState>((set) => ({
       fixLoopStopReason: null,
       failingTestsCount: 0,
       diffData: null,
+      pendingDiffs: {},
       error: null,
     }),
 }));
