@@ -22,8 +22,6 @@ interface BottomPanelProps {
 }
 
 export const BottomPanel: React.FC<BottomPanelProps> = ({
-  projectId = 'default-project',
-  currentTab,
   onTabChange,
   isOpen,
   onToggleOpen,
@@ -39,11 +37,7 @@ export const BottomPanel: React.FC<BottomPanelProps> = ({
           <button
             type="button"
             onClick={() => onTabChange('logs')}
-            className={`flex items-center gap-1.5 px-3 h-full text-xs font-medium border-b-2 transition-colors ${
-              currentTab === 'logs'
-                ? 'border-sky-500 text-white bg-neutral-800/60'
-                : 'border-transparent text-neutral-400 hover:text-white'
-            }`}
+            className="flex items-center gap-1.5 px-3 h-full text-xs font-medium border-b-2 transition-colors border-sky-500 text-white bg-neutral-800/60"
           >
             <Terminal className="w-3.5 h-3.5 text-sky-400" />
             <span>Logs</span>
