@@ -263,13 +263,23 @@ def delete_project(project_id: str) -> bool:
     if not existing:
         return False
 
-    # Prevent deleting if a run is actively running
+    # Prevent deleting if a run is genuinely active in TaskManager
     active_run = fetch_one(
         "SELECT id FROM runs WHERE project_id = ? AND status = 'running' LIMIT 1",
         (project_id,),
     )
     if active_run:
-        raise RuntimeError("Cannot delete project while an active run is in progress.")
+        from backend.app.tasks.task_manager import get_task_manager
+
+        tm = get_task_manager()
+        if tm.is_busy() and tm.get_current_run_id() == active_run["id"]:
+            raise RuntimeError("Cannot delete project while an active run is in progress.")
+        execute_query(
+            "UPDATE runs SET status = 'failed', stop_reason = 'stale_run_cleared', "
+            "completed_at = COALESCE(completed_at, datetime('now')) "
+            "WHERE project_id = ? AND status = 'running'",
+            (project_id,),
+        )
 
     # 1. Delete from database (foreign keys ON DELETE CASCADE clean up children)
     execute_query("DELETE FROM projects WHERE id = ?", (project_id,))
@@ -293,3 +303,28 @@ def delete_project(project_id: str) -> bool:
             logger.warning("Failed to fully delete reports directory %s: %s", rep_dir, e)
 
     return True
+
+
+def delete_all_projects() -> int:
+    """
+    Delete all projects, their workspaces, reports, and database records.
+
+    Raises:
+        RuntimeError: If any project has an active run in progress.
+    """
+    from backend.app.tasks.task_manager import get_task_manager
+
+    if get_task_manager().is_busy():
+        raise RuntimeError("Cannot delete all projects while an active run is in progress.")
+
+    execute_query(
+        "UPDATE runs SET status = 'failed', stop_reason = 'stale_run_cleared', "
+        "completed_at = COALESCE(completed_at, datetime('now')) WHERE status = 'running'"
+    )
+
+    projects = list_projects()
+    deleted_count = 0
+    for proj in projects:
+        if delete_project(proj["id"]):
+            deleted_count += 1
+    return deleted_count

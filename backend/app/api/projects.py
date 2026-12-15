@@ -102,6 +102,23 @@ async def update_project(project_id: str, payload: ProjectUpdate) -> ProjectResp
 
 
 @router.delete(
+    "",
+    status_code=status.HTTP_200_OK,
+    summary="Delete all projects",
+    description="Delete all projects, their workspace folders, reports, and database records.",
+)
+async def delete_all_projects():
+    try:
+        deleted = project_store.delete_all_projects()
+        return {"deleted": deleted}
+    except RuntimeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(e),
+        )
+
+
+@router.delete(
     "/{project_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a project",

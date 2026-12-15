@@ -49,6 +49,13 @@ export async function deleteProject(projectId: string): Promise<void> {
 }
 
 /**
+ * Delete all projects and clean up their workspaces.
+ */
+export async function deleteAllProjects(): Promise<{ deleted: number }> {
+  return apiDelete<{ deleted: number }>('/projects');
+}
+
+/**
  * Download the entire project workspace as a ZIP archive.
  */
 export async function downloadProjectZip(

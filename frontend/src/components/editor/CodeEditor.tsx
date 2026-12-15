@@ -60,6 +60,25 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     );
   }
 
+  const ext = activeFile.path.split('.').pop()?.toLowerCase() || '';
+  const extLangMap: Record<string, string> = {
+    html: 'html',
+    htm: 'html',
+    css: 'css',
+    scss: 'scss',
+    js: 'javascript',
+    jsx: 'javascript',
+    ts: 'typescript',
+    tsx: 'typescript',
+    py: 'python',
+    json: 'json',
+    md: 'markdown',
+  };
+  const resolvedLanguage =
+    activeFile.language && activeFile.language !== 'plaintext'
+      ? activeFile.language
+      : extLangMap[ext] || 'plaintext';
+
   const lineCount = activeFile.content.split('\n').length;
   const byteSize = new Blob([activeFile.content]).size;
 
@@ -70,8 +89,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         <Editor
           height="100%"
           path={activeFile.path}
-          defaultLanguage={activeFile.language || 'plaintext'}
-          language={activeFile.language || 'plaintext'}
+          defaultLanguage={resolvedLanguage}
+          language={resolvedLanguage}
           value={activeFile.content}
           theme="ojas-dark"
           onChange={(value) => onChangeContent(value ?? '')}

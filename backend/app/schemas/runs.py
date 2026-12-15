@@ -21,6 +21,10 @@ class RunCreateRequest(BaseModel):
         default=None,
         description="Optional pre-existing plan text to execute directly",
     )
+    history: Optional[List[Dict[str, str]]] = Field(
+        default=None,
+        description="Optional prior conversation turns [{role, content}] for multi-turn agent memory",
+    )
 
 
 class RunResponse(BaseModel):

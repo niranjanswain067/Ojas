@@ -4,7 +4,7 @@
  * file selection, creation of new files, and deletion.
  */
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ChevronRight,
   ChevronDown,
@@ -17,9 +17,15 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type { FileNode } from '../../api/types';
 import { ConfirmDialog } from '../shared/ConfirmDialog';
+
+export interface UploadedWorkspaceFile {
+  path: string;
+  content: string;
+}
 
 interface FileTreeProps {
   tree: FileNode[];
@@ -27,6 +33,7 @@ interface FileTreeProps {
   isLoading?: boolean;
   onSelectFile: (node: FileNode) => void;
   onCreateFile?: (path: string) => void;
+  onUploadFiles?: (files: UploadedWorkspaceFile[]) => void | Promise<void>;
   onDeleteFile?: (path: string) => void;
   onRefresh?: () => void;
 }
@@ -167,6 +174,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
   isLoading = false,
   onSelectFile,
   onCreateFile,
+  onUploadFiles,
   onDeleteFile,
   onRefresh,
 }) => {
@@ -184,6 +192,27 @@ export const FileTree: React.FC<FileTreeProps> = ({
   const [isNewFileDialogOpen, setIsNewFileDialogOpen] = useState(false);
   const [newFilePath, setNewFilePath] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const visibleTree = tree.filter(
+    (node) => !(node.type === 'directory' && (node.name === 'documents' || node.name === 'tests'))
+  );
+
+  const handleFilesPicked = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0 || !onUploadFiles) return;
+    const uploaded: UploadedWorkspaceFile[] = [];
+    for (const file of Array.from(fileList)) {
+      const content = await file.text();
+      uploaded.push({
+        path: file.name,
+        content,
+      });
+    }
+    if (uploaded.length > 0) {
+      await onUploadFiles(uploaded);
+    }
+  };
 
   const toggleFolder = (path: string) => {
     setExpandedFolders((prev) => {
@@ -225,6 +254,29 @@ export const FileTree: React.FC<FileTreeProps> = ({
       <div className="flex items-center justify-between px-3 py-2 border-b border-neutral-800 text-xs font-semibold text-neutral-400">
         <span className="uppercase tracking-wider">Explorer</span>
         <div className="flex items-center gap-1">
+          {onUploadFiles && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={async (e) => {
+                  await handleFilesPicked(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                title="Upload File(s)"
+                aria-label="Upload File"
+                className="p-1 text-neutral-400 hover:text-white hover:bg-neutral-800 rounded transition-colors"
+              >
+                <Upload className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
           {onCreateFile && (
             <button
               type="button"
@@ -249,28 +301,56 @@ export const FileTree: React.FC<FileTreeProps> = ({
       </div>
 
       {/* Tree Content */}
-      <div className="flex-1 overflow-y-auto p-1 py-2">
+      <div
+        className={`flex-1 overflow-y-auto p-1 py-2 transition-colors ${
+          isDragOver ? 'bg-sky-500/10 ring-1 ring-inset ring-sky-500/50' : ''
+        }`}
+        onDragOver={(e) => {
+          if (!onUploadFiles) return;
+          e.preventDefault();
+          setIsDragOver(true);
+        }}
+        onDragLeave={() => setIsDragOver(false)}
+        onDrop={async (e) => {
+          if (!onUploadFiles) return;
+          e.preventDefault();
+          setIsDragOver(false);
+          await handleFilesPicked(e.dataTransfer.files);
+        }}
+      >
         {isLoading ? (
           <div className="p-3 space-y-2">
             <div className="h-4 bg-neutral-800 rounded animate-pulse w-3/4" />
             <div className="h-4 bg-neutral-800 rounded animate-pulse w-1/2 ml-4" />
             <div className="h-4 bg-neutral-800 rounded animate-pulse w-2/3 ml-4" />
           </div>
-        ) : tree.length === 0 ? (
-          <div className="p-4 text-center text-xs text-neutral-400">
-            No files in workspace yet.
-            {onCreateFile && (
-              <button
-                type="button"
-                onClick={() => setIsNewFileDialogOpen(true)}
-                className="mt-2 block mx-auto text-sky-400 hover:underline"
-              >
-                Create a file
-              </button>
-            )}
+        ) : visibleTree.length === 0 ? (
+          <div className="p-4 text-center text-xs text-neutral-400 space-y-2">
+            <p>No files in workspace yet.</p>
+            <div className="flex items-center justify-center gap-3">
+              {onCreateFile && (
+                <button
+                  type="button"
+                  onClick={() => setIsNewFileDialogOpen(true)}
+                  className="text-sky-400 hover:underline"
+                >
+                  Create a file
+                </button>
+              )}
+              {onUploadFiles && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>Upload file</span>
+                </button>
+              )}
+            </div>
           </div>
         ) : (
-          tree.map((node) => (
+          visibleTree.map((node) => (
             <TreeNode
               key={node.path}
               node={node}

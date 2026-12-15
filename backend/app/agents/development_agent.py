@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from backend.app.config import get_settings
 from backend.app.llm.client import LLMClient
 from backend.app.schemas.development import (
     BugReport,
@@ -20,7 +21,11 @@ from backend.app.schemas.development import (
     ModuleSpec,
     RequirementAnalysis,
 )
-from backend.app.validation.static_check import check_file, check_syntax
+from backend.app.validation.static_check import (
+    check_file,
+    check_syntax,
+    extract_html_contract,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -163,10 +168,11 @@ class DevelopmentAgent:
 
         rendered = template.replace("{{requirements}}", req_context).replace("{{user_prompt}}", prompt)
 
+        _cfg = get_settings()
         raw_output = self.llm_client.generate(
             rendered,
-            max_tokens=1500,
-            temperature=0.2,
+            max_tokens=min(1500, _cfg.max_tokens),
+            temperature=_cfg.temperature,
         )
 
         json_str = self._extract_json_block(raw_output)
@@ -199,6 +205,7 @@ class DevelopmentAgent:
         self,
         prompt: str,
         analysis: Optional[RequirementAnalysis] = None,
+        existing_files: Optional[Any] = None,
         top_k: int = 5,
     ) -> DevelopmentPlan:
         """
@@ -214,16 +221,27 @@ class DevelopmentAgent:
 
         analysis_json = json.dumps(analysis.model_dump(), indent=2)
 
+        if existing_files:
+            if isinstance(existing_files, dict):
+                file_list = list(existing_files.keys())
+            else:
+                file_list = list(existing_files)
+            existing_files_str = "\n".join(f"- {f}" for f in file_list)
+        else:
+            existing_files_str = "None (clean workspace / new project)"
+
         rendered = (
             template.replace("{{requirements}}", req_context)
             .replace("{{analysis}}", analysis_json)
+            .replace("{{existing_files}}", existing_files_str)
             .replace("{{user_prompt}}", prompt)
         )
 
+        _cfg = get_settings()
         raw_output = self.llm_client.generate(
             rendered,
-            max_tokens=2048,
-            temperature=0.2,
+            max_tokens=min(2048, _cfg.max_tokens),
+            temperature=_cfg.temperature,
         )
 
         json_str = self._extract_json_block(raw_output)
@@ -262,17 +280,119 @@ class DevelopmentAgent:
     # 3. File Generation & Self-Correction Loop
     # -----------------------------------------------------------------------
 
+    @staticmethod
+    def _extract_related_files_map(
+        context_text: str,
+        related_files: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, str]:
+        """
+        Build a {file_path: content} dictionary from an explicit mapping or by
+        parsing markdown-fenced prior-file sections in context_text.
+        """
+        result: Dict[str, str] = dict(related_files or {})
+        if not result and context_text.strip():
+            pattern = re.compile(
+                r"###\s+(?:Already\s+(?:generated|in\s+project):\s*)?([^\r\n`]+?)\s*\r?\n```[^\r\n]*\r?\n(.*?)```",
+                re.DOTALL,
+            )
+            for match in pattern.finditer(context_text):
+                fp = match.group(1).strip()
+                content = match.group(2).strip()
+                if fp and content:
+                    result[fp] = content
+        return result
+
+    @staticmethod
+    def _build_web_contract_instructions(
+        ext: str,
+        related_map: Dict[str, str],
+    ) -> tuple[str, List[str]]:
+        """
+        Extract HTML DOM IDs, inline event handlers, and CSS classes from
+        already-generated HTML files so JS and CSS stay 100% synchronized.
+        Returns (extra_prompt_instructions, required_html_handlers).
+        """
+        html_entries = [
+            (fp, content)
+            for fp, content in related_map.items()
+            if fp.lower().endswith((".html", ".htm")) and content
+        ]
+        if not html_entries:
+            return "", []
+
+        handlers: List[str] = []
+        ids: List[str] = []
+        classes: List[str] = []
+        for _, html_code in html_entries:
+            contract = extract_html_contract(html_code)
+            for h in contract["handlers"]:
+                if h not in handlers:
+                    handlers.append(h)
+            for i in contract["ids"]:
+                if i not in ids:
+                    ids.append(i)
+            for c in contract["classes"]:
+                if c not in classes:
+                    classes.append(c)
+
+        if ext in (".js", ".jsx", ".ts", ".tsx"):
+            lines = ["### MANDATORY HTML CONTRACT (DO NOT DEVIATE)"]
+            if handlers:
+                lines.append(
+                    "- The HTML directly calls these functions via onclick/event attributes. "
+                    f"You MUST implement EVERY ONE of them as a TOP-LEVEL global function: {', '.join(handlers)}"
+                )
+                lines.append(
+                    "- NEVER nest these functions inside document.addEventListener('DOMContentLoaded', ...); "
+                    "inline HTML onclick='...' can ONLY call global top-level functions."
+                )
+            if ids:
+                lines.append(
+                    f"- HTML element IDs available for document.getElementById(): {', '.join(ids)}. "
+                    "Do NOT invent element IDs that are not in that list."
+                )
+            lines.append(
+                "- Ensure all arithmetic/interactive logic actually updates the DOM display value "
+                "(e.g. display.value) and handles operator precedence, chained operations, decimals, "
+                "clearing, and division by zero cleanly without NaN or undefined."
+            )
+            return "\n".join(lines), handlers
+
+        if ext == ".css":
+            lines = ["### MANDATORY HTML STYLE TARGETS"]
+            if ids:
+                lines.append(f"- Style the actual HTML element IDs (#id): {', '.join('#' + i for i in ids)}")
+            if classes:
+                lines.append(f"- Style the actual HTML classes (.class): {', '.join('.' + c for c in classes)}")
+            lines.append("- Also style semantic tags present in the HTML (body, button, input, etc.) with box-sizing: border-box.")
+            return "\n".join(lines), []
+
+        return "", []
+
+    @staticmethod
+    def _normalize_header(code: str, header_comment: str) -> str:
+        """Ensure header_comment appears once at top and isn't duplicated at the end."""
+        cleaned = code.strip()
+        if not header_comment:
+            return cleaned
+        if cleaned.endswith(header_comment):
+            cleaned = cleaned[: -len(header_comment)].rstrip()
+        if not cleaned.startswith(header_comment):
+            cleaned = f"{header_comment}\n\n{cleaned}"
+        return cleaned
+
     def generate_file(
         self,
         file_spec: FileSpec,
         plan: Optional[DevelopmentPlan] = None,
         existing_code: str = "",
         max_retries: int = 2,
+        related_files: Optional[Dict[str, str]] = None,
     ) -> GeneratedFile:
         """
-        Generate Python code for a specific file from the development plan.
-        Performs static checks (AST syntax + ruff lint) and executes an
-        autonomous self-correction loop up to max_retries upon failure.
+        Generate source code for a specific file from the development plan.
+        Performs static checks (AST syntax + ruff lint / HTML<->JS contract checks)
+        and executes an autonomous self-correction loop up to max_retries upon failure.
         """
         template = _read_template("code_generation.txt")
 
@@ -287,50 +407,89 @@ class DevelopmentAgent:
             file_summaries = [f"- {f.file_path} (Order {f.order}): {f.description}" for f in plan.files]
             plan_context = f"Project: {plan.project_name}\nFiles in plan:\n" + "\n".join(file_summaries)
 
+        lang_name, header_comment, md_tag = self._get_file_language_info(file_spec.file_path)
+        ext = Path(file_spec.file_path).suffix.lower()
+        related_map = self._extract_related_files_map(existing_code, related_files)
+        contract_instructions, required_handlers = self._build_web_contract_instructions(ext, related_map)
+
+        # When HTML defines explicit onclick handlers, prioritize them over speculative planner names
+        planned_funcs = list(file_spec.functions or [])
+        if required_handlers:
+            merged_funcs = list(required_handlers)
+            for fn in planned_funcs:
+                if fn not in merged_funcs:
+                    merged_funcs.append(fn)
+            funcs_label = (
+                f"{', '.join(required_handlers)} (MANDATORY from HTML onclick); "
+                + (
+                    f"optional helpers: {', '.join(f for f in planned_funcs if f not in required_handlers)}"
+                    if any(f not in required_handlers for f in planned_funcs)
+                    else ""
+                )
+            ).rstrip("; ")
+        else:
+            funcs_label = ", ".join(planned_funcs) if planned_funcs else "None"
+
         classes_functions_str = (
             f"Classes: {', '.join(file_spec.classes) if file_spec.classes else 'None'}; "
-            f"Functions: {', '.join(file_spec.functions) if file_spec.functions else 'None'}"
+            f"Functions: {funcs_label}"
         )
 
         existing_code_block = ""
-        if existing_code.strip():
-            existing_code_block = f"### Existing Code in Workspace\n```python\n{existing_code}\n```"
-
-        lang_name, header_comment, md_tag = self._get_file_language_info(file_spec.file_path)
-        ext = Path(file_spec.file_path).suffix.lower()
+        if existing_code.strip() or contract_instructions:
+            parts = []
+            if existing_code.strip():
+                parts.append(
+                    "### Previously Generated Files in This Project\n"
+                    "IMPORTANT: Your code MUST be compatible with and reference "
+                    "the EXACT same element IDs, function names, and class names defined below.\n\n"
+                    f"{existing_code}"
+                )
+            if contract_instructions:
+                parts.append(contract_instructions)
+            existing_code_block = "\n\n".join(parts)
 
         if ext in (".html", ".htm"):
             coding_rules = (
                 "1. Write complete, valid, modern HTML5 markup starting with <!DOCTYPE html> through </html>.\n"
                 "2. Ensure semantic elements, clear layout structure, and link properly to stylesheets (e.g. <link rel=\"stylesheet\" href=\"styles.css\">) and scripts (e.g. <script src=\"script.js\"></script>).\n"
-                "3. Ensure all element IDs, classes, and button attributes (such as onclick or data attributes) match the styles and script functions.\n"
-                f"4. Place '{header_comment}' as the very first line of the file.\n"
+                "3. Ensure all element IDs, descriptive classes (e.g. operator, equals, clear), and button onclick attributes match cleanly.\n"
+                f"4. Place '{header_comment}' ONLY ONCE at the very top of the file (do not repeat at the bottom).\n"
                 f"5. Only return the source code inside a single ```{md_tag} ... ``` code block. Do NOT include introductory text or explanations outside the block."
             )
         elif ext == ".css":
             coding_rules = (
                 "1. Write complete, clean, modern CSS3 styling.\n"
-                "2. For UI components (like calculators, cards, dashboards, forms), use CSS Grid or Flexbox for perfect alignment, centering, spacing, and sizing.\n"
-                "3. Style all elements thoroughly: container card, display input, button grid, hover/active states, and a cohesive modern color theme.\n"
+                "2. For UI components (like calculators, cards, dashboards, forms), use CSS Grid or Flexbox for perfect alignment, centering, spacing, and sizing, with `box-sizing: border-box`.\n"
+                "3. Target the EXACT tags, `#id` selectors, and `.class` names present in the HTML file.\n"
                 f"4. Place '{header_comment}' as the very first line of the file.\n"
                 f"5. Only return the CSS inside a single ```{md_tag} ... ``` code block. Do NOT write Python code."
             )
         elif ext in (".js", ".jsx", ".ts", ".tsx"):
             coding_rules = (
-                f"1. Write complete, modern {lang_name} (ES6+).\n"
-                "2. Implement full interactive functionality and DOM event handlers for all elements referenced in the HTML and specification.\n"
-                "3. Do NOT write Python code or use Python syntax (no 'def ', no 'self.', no 'pass', no 'ZeroDivisionError'). Use standard JavaScript syntax (functions, const/let, try/catch, Error).\n"
-                f"4. Place '{header_comment}' as the very first line of the file.\n"
-                f"5. Only return the source code inside a single ```{md_tag} ... ``` code block."
+                f"1. Write complete, modern, bug-free {lang_name} (ES6+).\n"
+                "2. Implement EVERY function called by HTML `onclick`/event attributes as TOP-LEVEL global functions, and wire every DOM element by its EXACT HTML `id`.\n"
+                "3. For calculators/math evaluators: handle multi-digit numbers, operator precedence, decimals, consecutive operations, and division by zero ('Error') cleanly (e.g. sanitize expression `^[0-9+\\-*/().\\s]+$` and evaluate safely or parse accurately—never lose digits or produce NaN).\n"
+                "4. Do NOT write Python code or use Python syntax (no 'def ', no 'self.', no 'pass', no 'ZeroDivisionError'). Use standard JavaScript syntax.\n"
+                f"5. Place '{header_comment}' as the very first line of the file.\n"
+                f"6. Only return the source code inside a single ```{md_tag} ... ``` code block."
             )
         else:
             coding_rules = (
                 "1. Write valid, idiomatic Python 3 code.\n"
                 "2. Include type hints (`typing` module) and descriptive docstrings for all classes, methods, and functions.\n"
-                "3. Every function and class must be fully implemented. NEVER use `# TODO`, `# Implement here`, or stub with `pass`.\n"
-                "4. Include robust input validation and appropriate error handling.\n"
-                f"5. Place '{header_comment}' as the top line of the file.\n"
-                f"6. Only return the source code inside a single ```{md_tag} ... ``` markdown code block. Do NOT include introductory text or trailing explanations outside the code block."
+                "3. Every function and class must be FULLY IMPLEMENTED with correct logic. NEVER use `# TODO`, `# Implement here`, or stub with `pass`.\n"
+                "4. LOGIC CORRECTNESS IS MANDATORY:\n"
+                "   - add(a, b) must return a + b\n"
+                "   - subtract(a, b) must return a - b\n"
+                "   - multiply(a, b) must return a * b\n"
+                "   - divide(a, b) must return a / b (raise ZeroDivisionError if b == 0)\n"
+                "   - Any sort must produce items in correct ascending/descending order\n"
+                "   - Any search must return the correct found/not-found result\n"
+                "   - Think step by step: trace through one example mentally before writing each function.\n"
+                "5. Include robust input validation and appropriate error handling.\n"
+                f"6. Place '{header_comment}' as the top line of the file.\n"
+                f"7. Only return the source code inside a single ```{md_tag} ... ``` markdown code block. Do NOT include introductory text or trailing explanations outside the code block."
             )
 
         base_prompt = (
@@ -359,16 +518,14 @@ class DevelopmentAgent:
 
             raw_response = self.llm_client.generate(
                 rendered_prompt,
-                max_tokens=2048,
-                temperature=0.2,
+                max_tokens=get_settings().max_tokens,
+                temperature=get_settings().temperature,
             )
 
-            code = self._extract_code_block(raw_response)
-            if header_comment and not code.startswith(header_comment):
-                code = f"{header_comment}\n\n{code}"
+            code = self._normalize_header(self._extract_code_block(raw_response), header_comment)
 
             last_code = code
-            check_res = check_file(code, file_spec.file_path)
+            check_res = check_file(code, file_spec.file_path, related_files=related_map)
             last_check = check_res
 
             if check_res.passed:
@@ -418,10 +575,11 @@ class DevelopmentAgent:
         bug_report: Any,
         current_code: str,
         max_retries: int = 2,
+        related_files: Optional[Dict[str, str]] = None,
     ) -> str:
         """
-        Fix a failing function given a bug report and current code.
-        Performs syntax check on the fixed code with self-correction.
+        Fix a failing function/file given a bug report and current code.
+        Performs language-appropriate syntax/contract check with self-correction.
         """
         if isinstance(bug_report, dict):
             bug_report = BugReport(
@@ -435,6 +593,8 @@ class DevelopmentAgent:
                 probable_cause=bug_report.get("probable_cause") or "",
             )
         template = _read_template("code_fix.txt")
+        lang_name, header_comment, md_tag = self._get_file_language_info(bug_report.file_path or "main.py")
+        ext = Path(bug_report.file_path).suffix.lower() if bug_report.file_path else ".py"
 
         # Retrieve linked requirement
         linked_req = "No linked requirement text available."
@@ -443,8 +603,15 @@ class DevelopmentAgent:
             if chunks:
                 linked_req = self._build_context(chunks)
 
+        if related_files and ext in (".js", ".jsx", ".ts", ".tsx", ".css"):
+            contract_instructions, _ = self._build_web_contract_instructions(ext, related_files)
+            if contract_instructions:
+                linked_req = f"{linked_req}\n\n{contract_instructions}"
+
         base_prompt = (
-            template.replace("{{bug_id}}", bug_report.bug_id)
+            template.replace("{{language_role}}", lang_name)
+            .replace("{{md_tag}}", md_tag)
+            .replace("{{bug_id}}", bug_report.bug_id)
             .replace("{{req_id}}", bug_report.req_id or "N/A")
             .replace("{{tc_id}}", bug_report.tc_id or "N/A")
             .replace("{{file_path}}", bug_report.file_path)
@@ -462,21 +629,111 @@ class DevelopmentAgent:
 
         while attempts <= max_retries:
             rendered = base_prompt.replace("{{error_feedback}}", feedback)
-            raw_response = self.llm_client.generate(rendered, max_tokens=2048, temperature=0.2)
-            fixed_code = self._extract_code_block(raw_response)
+            raw_response = self.llm_client.generate(rendered, max_tokens=get_settings().max_tokens, temperature=get_settings().temperature)
+            fixed_code = self._normalize_header(self._extract_code_block(raw_response), header_comment)
 
-            syntax_res = check_syntax(fixed_code, bug_report.file_path)
+            if ext in (".py", ""):
+                syntax_res = check_syntax(fixed_code, bug_report.file_path)
+            else:
+                syntax_res = check_file(fixed_code, bug_report.file_path, related_files=related_files)
+
             if syntax_res.passed:
                 return fixed_code
 
             logger.warning(
-                "Fixed function for %s has syntax error on attempt %d: %s",
+                "Fixed code for %s has check issues on attempt %d: %s",
                 bug_report.function_name,
                 attempts,
                 syntax_res.issues,
             )
-            feedback = f"\n### Syntax Error in Fix:\n{syntax_res.to_prompt_message()}\n"
+            feedback = f"\n### Verification Error in Fix:\n{syntax_res.to_prompt_message()}\n"
             last_fixed = fixed_code
             attempts += 1
 
         return last_fixed
+
+    # -----------------------------------------------------------------------
+    # 5. File Editing (Modify existing workspace file)
+    # -----------------------------------------------------------------------
+
+    def edit_file(
+        self,
+        file_path: str,
+        current_code: str,
+        user_request: str,
+        other_files_context: str = "",
+        max_retries: int = 2,
+        related_files: Optional[Dict[str, str]] = None,
+    ) -> GeneratedFile:
+        """
+        Modify an existing file based on user request while preserving working code.
+        Performs static checks (AST/lint/HTML<->JS contract) and retries on failure.
+        """
+        template = _read_template("code_edit.txt")
+        lang_name, header_comment, md_tag = self._get_file_language_info(file_path)
+        ext = Path(file_path).suffix.lower()
+        related_map = self._extract_related_files_map(other_files_context, related_files)
+        contract_instructions, _ = self._build_web_contract_instructions(ext, related_map)
+
+        other_context_str = other_files_context.strip() or "No other workspace files specified."
+        if contract_instructions:
+            other_context_str = f"{other_context_str}\n\n{contract_instructions}"
+
+        base_prompt = (
+            template.replace("{{language_role}}", f"{lang_name} software engineer")
+            .replace("{{md_tag}}", md_tag)
+            .replace("{{file_path}}", file_path)
+            .replace("{{user_request}}", user_request)
+            .replace("{{other_files_context}}", other_context_str)
+            .replace("{{current_code}}", current_code)
+        )
+
+        attempts = 0
+        current_feedback = ""
+        last_code = current_code
+        last_check = CheckResult(passed=False, issues=[])
+
+        while attempts <= max_retries:
+            error_section = ""
+            if current_feedback:
+                error_section = f"\n### Verification Feedback (Correction Attempt {attempts}/{max_retries})\n{current_feedback}\n"
+
+            rendered_prompt = base_prompt.replace("{{error_feedback}}", error_section)
+            raw_response = self.llm_client.generate(
+                rendered_prompt,
+                max_tokens=get_settings().max_tokens,
+                temperature=get_settings().temperature,
+            )
+
+            code = self._normalize_header(self._extract_code_block(raw_response), header_comment)
+
+            last_code = code
+            check_res = check_file(code, file_path, related_files=related_map)
+            last_check = check_res
+
+            if check_res.passed:
+                logger.info("Edited file '%s' passed static check on attempt %d.", file_path, attempts)
+                return GeneratedFile(
+                    file_path=file_path,
+                    content=code,
+                    is_generated=True,
+                    check_result=check_res,
+                    retry_count=attempts,
+                )
+
+            logger.warning(
+                "Edited file '%s' failed check on attempt %d (errors: %s). Retrying...",
+                file_path,
+                attempts,
+                [f"{i.code}: {i.message}" for i in check_res.issues],
+            )
+            current_feedback = check_res.to_prompt_message()
+            attempts += 1
+
+        return GeneratedFile(
+            file_path=file_path,
+            content=last_code,
+            is_generated=True,
+            check_result=last_check,
+            retry_count=max_retries,
+        )

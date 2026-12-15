@@ -5,6 +5,7 @@ import { apiGet, apiPut } from '../api/client';
 import { SettingsForm } from '../components/settings/SettingsForm';
 import { HealthCard } from '../components/settings/HealthCard';
 import { ThemeToggle } from '../components/settings/ThemeToggle';
+import { McpServersCard } from '../components/settings/McpServersCard';
 import { applyTheme, getStoredTheme } from '../app/theme';
 import type { SettingsUpdateResponse } from '../api/types';
 
@@ -197,6 +198,9 @@ export const SettingsPage: React.FC = () => {
           />
         </div>
       </div>
+
+      {/* MCP Servers & Agent Tools Configuration */}
+      <McpServersCard />
     </div>
   );
 };

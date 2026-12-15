@@ -40,7 +40,9 @@ export const StageStepper: React.FC<StageStepperProps> = ({
 
       <div className="flex flex-col gap-1">
         {STAGES.map((stage, idx) => {
-          const isCompleted = idx < currentStageIndex;
+          const isCompleted =
+            idx < currentStageIndex ||
+            (!isRunActive && currentStageIndex >= STAGES.length - 1 && idx === STAGES.length - 1);
           const isCurrent = idx === currentStageIndex && isRunActive;
 
           return (

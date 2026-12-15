@@ -6,9 +6,10 @@ import {
   Folders,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
-import { createProject, deleteProject, listProjects } from '../api/projects';
+import { createProject, deleteAllProjects, deleteProject, listProjects } from '../api/projects';
 import type { Project } from '../api/types';
 import { ProjectCard } from '../components/projects/ProjectCard';
 import { NewProjectDialog } from '../components/projects/NewProjectDialog';
@@ -20,6 +21,8 @@ export const ProjectsPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isNewDialogOpen, setIsNewDialogOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
+  const [isDeleteAllOpen, setIsDeleteAllOpen] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
 
   // 1. Fetch Projects Query
@@ -54,6 +57,26 @@ export const ProjectsPage: React.FC = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['projects'] });
       setProjectToDelete(null);
+      setActionError(null);
+    },
+    onError: (err: any) => {
+      setActionError(err?.detail || err?.message || 'Failed to delete project.');
+      setProjectToDelete(null);
+    },
+  });
+
+  // 4. Delete All Projects Mutation
+  const deleteAllMutation = useMutation({
+    mutationFn: () => deleteAllProjects(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      setIsDeleteAllOpen(false);
+      setSearchQuery('');
+      setActionError(null);
+    },
+    onError: (err: any) => {
+      setActionError(err?.detail || err?.message || 'Failed to delete all projects.');
+      setIsDeleteAllOpen(false);
     },
   });
 
@@ -107,6 +130,21 @@ export const ProjectsPage: React.FC = () => {
             <RefreshCw className={`w-4 h-4 ${isRefetching ? 'animate-spin' : ''}`} />
           </button>
 
+          {projects.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setActionError(null);
+                setIsDeleteAllOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-status-error/40 bg-panel text-status-error hover:bg-status-error/10 transition-colors"
+              title="Delete all projects"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete All</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -121,16 +159,33 @@ export const ProjectsPage: React.FC = () => {
         </div>
       </div>
 
+      {actionError && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-md border border-status-error/40 bg-status-error/10 text-xs text-status-error">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="p-0.5 hover:opacity-80"
+            aria-label="Dismiss error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Filter / Search Bar */}
       {projects.length > 0 && (
         <div className="relative max-w-md">
-          <Search className="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search projects by name or description..."
-            className="w-full pl-9 pr-9 py-2 text-xs rounded-md border border-border bg-panel text-text placeholder:text-muted/60 focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary"
+            className="w-full pl-9 pr-9 py-2 text-xs rounded-md border border-border bg-panel text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary shadow-sm"
           />
           {searchQuery && (
             <button
@@ -250,6 +305,17 @@ export const ProjectsPage: React.FC = () => {
         confirmLabel="Delete Project"
         onConfirm={handleConfirmDelete}
         onCancel={() => setProjectToDelete(null)}
+      />
+
+      <ConfirmDialog
+        isOpen={isDeleteAllOpen}
+        isLoading={deleteAllMutation.isPending}
+        isDestructive={true}
+        title="Delete All Projects"
+        message={`Are you sure you want to delete all ${projects.length} project(s)? This will permanently delete all workspace files, documents, tests, and reports. This action cannot be undone.`}
+        confirmLabel="Delete All Projects"
+        onConfirm={() => deleteAllMutation.mutate()}
+        onCancel={() => setIsDeleteAllOpen(false)}
       />
     </div>
   );

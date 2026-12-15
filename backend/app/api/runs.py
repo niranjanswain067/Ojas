@@ -85,6 +85,25 @@ def start_project_run(project_id: str, req: RunCreateRequest) -> RunResponse:
                 orchestrator.run_test(project_id, run_id=run_id)
             elif req.run_type == "fix_loop":
                 orchestrator.run_fix_loop(project_id, run_id=run_id)
+            elif req.run_type == "agent":
+                orchestrator.run_agent(
+                    project_id,
+                    prompt=req.prompt,
+                    run_id=run_id,
+                )
+            elif req.run_type == "mcp_agent":
+                orchestrator.run_mcp_agent(
+                    project_id,
+                    prompt=req.prompt,
+                    run_id=run_id,
+                    chat_history=req.history,
+                )
+            elif req.run_type == "edit":
+                orchestrator.run_edit(
+                    project_id,
+                    prompt=req.prompt,
+                    run_id=run_id,
+                )
             else:
                 orchestrator.run_develop(
                     project_id,

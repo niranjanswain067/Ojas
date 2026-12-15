@@ -94,6 +94,15 @@ class TestingAgent:
                 resolved_test_file = tc_rec["file_path"]
 
         if resolved_test_file:
+            resolved_ext = Path(resolved_test_file).suffix.lower()
+            if resolved_ext and resolved_ext != ".py":
+                try:
+                    res = read_file(project_id, resolved_test_file)
+                    content = res.content if hasattr(res, "content") else str(res)
+                    return resolved_test_file, tc.name, content
+                except Exception:
+                    pass
+
             test_stem = Path(resolved_test_file).stem
             source_stem = re.sub(r"^test_", "", test_stem)
             source_stem = re.sub(r"_test$", "", source_stem)
