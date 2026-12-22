@@ -27,7 +27,9 @@ _APP_VERSION = "0.1.0"
 
 # Project root — 4 levels up from this file:
 # backend/app/api/health.py  →  root
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+from backend.app.paths import get_data_root
+
+_PROJECT_ROOT = get_data_root()
 
 
 class PathsInfo(BaseModel):
@@ -81,12 +83,13 @@ async def health_check() -> HealthResponse:
     else:
         status = "degraded"  # model absent but no hard error
 
+    data_root = get_data_root()
     paths = PathsInfo(
-        workspace=str(_PROJECT_ROOT / "workspace"),
-        models=str(_PROJECT_ROOT / "models"),
-        data=str(_PROJECT_ROOT / "data"),
-        logs=str(_PROJECT_ROOT / "logs"),
-        reports=str(_PROJECT_ROOT / "reports"),
+        workspace=str(data_root / "workspace"),
+        models=str(data_root / "models"),
+        data=str(data_root / "data"),
+        logs=str(data_root / "logs"),
+        reports=str(data_root / "reports"),
     )
 
     return HealthResponse(

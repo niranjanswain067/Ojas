@@ -12,10 +12,12 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from backend.app.paths import get_bundle_root, get_config_file
+
 logger = logging.getLogger(__name__)
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-SETTINGS_PATH = PROJECT_ROOT / "config" / "settings.json"
+PROJECT_ROOT = get_bundle_root()
+SETTINGS_PATH = get_config_file("settings.json")
 
 
 class JsonSettingsSource(PydanticBaseSettingsSource):
