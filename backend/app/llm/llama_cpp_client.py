@@ -26,11 +26,12 @@ from backend.app.llm.client import (
     parse_tool_calls_from_message,
 )
 from backend.app.config import get_settings
+from backend.app.paths import get_bundle_root, resolve_model_path
 
 logger = logging.getLogger(__name__)
 
 # Project root — used to resolve relative model paths
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+_PROJECT_ROOT = get_bundle_root()
 
 
 class LlamaCppClient(LLMClient):
@@ -69,10 +70,8 @@ class LlamaCppClient(LLMClient):
         settings = get_settings()
         model_path_str = settings.model_path
 
-        # Resolve relative paths against the project root
-        model_path = Path(model_path_str)
-        if not model_path.is_absolute():
-            model_path = _PROJECT_ROOT / model_path
+        # Resolve relative paths across data root, install dir, and bundle root
+        model_path = resolve_model_path(model_path_str)
 
         self._model_path_used = str(model_path)
         self._model_name = model_path.name

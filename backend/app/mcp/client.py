@@ -22,8 +22,10 @@ from backend.app.schemas.mcp import McpCallResult, McpServerConfig, McpServerSta
 
 logger = logging.getLogger(__name__)
 
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-MCP_CONFIG_PATH = _PROJECT_ROOT / "config" / "mcp_servers.json"
+from backend.app.paths import get_config_file, get_data_root
+
+_PROJECT_ROOT = get_data_root()
+MCP_CONFIG_PATH = get_config_file("mcp_servers.json")
 
 
 class _ManagedSession:

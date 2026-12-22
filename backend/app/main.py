@@ -26,12 +26,14 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.app.config import get_settings
+from backend.app.paths import get_bundle_root, get_data_root
 from backend.app.schemas.common import ErrorResponse
 
 logger = logging.getLogger(__name__)
 
-# Project root — 3 levels up from this file: backend/app/main.py → root
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+# Bundle root (read-only assets: frontend/dist, prompts) vs writable data root
+_PROJECT_ROOT = get_bundle_root()
+_DATA_ROOT = get_data_root()
 
 # ---------------------------------------------------------------------------
 # Global LLM client holder
@@ -65,7 +67,7 @@ def reload_llm_client() -> bool:
 
 def _configure_logging(log_level: str) -> None:
     level = log_level.upper()
-    (_PROJECT_ROOT / "logs").mkdir(parents=True, exist_ok=True)
+    (_DATA_ROOT / "logs").mkdir(parents=True, exist_ok=True)
     logging.config.dictConfig(
         {
             "version": 1,
@@ -83,7 +85,7 @@ def _configure_logging(log_level: str) -> None:
                 },
                 "file": {
                     "class": "logging.FileHandler",
-                    "filename": str(_PROJECT_ROOT / "logs" / "ojas.log"),
+                    "filename": str(_DATA_ROOT / "logs" / "ojas.log"),
                     "formatter": "default",
                     "encoding": "utf-8",
                 },
@@ -114,8 +116,8 @@ async def _lifespan(app: FastAPI):
     logger.info("=" * 60)
 
     # ── 1. Create required directories ────────────────────────────────
-    for folder in ("data", "logs", "workspace", "reports"):
-        (_PROJECT_ROOT / folder).mkdir(parents=True, exist_ok=True)
+    for folder in ("data", "logs", "workspace", "reports", "models"):
+        (_DATA_ROOT / folder).mkdir(parents=True, exist_ok=True)
 
     # ── 2. Initialise SQLite database ─────────────────────────────────
     try:

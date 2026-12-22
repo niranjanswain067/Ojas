@@ -15,7 +15,9 @@ from backend.app.storage.db import execute_query, fetch_all, fetch_one
 logger = logging.getLogger(__name__)
 
 # Project root: backend/app/storage/project_store.py -> 4 levels up
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+from backend.app.paths import get_data_root
+
+_PROJECT_ROOT = get_data_root()
 
 
 def _now_iso() -> str:
@@ -25,12 +27,12 @@ def _now_iso() -> str:
 
 def get_workspace_dir(project_id: str) -> Path:
     """Return the absolute path to a project's workspace folder."""
-    return _PROJECT_ROOT / "workspace" / project_id
+    return get_data_root() / "workspace" / project_id
 
 
 def get_reports_dir(project_id: str) -> Path:
     """Return the absolute path to a project's reports folder."""
-    return _PROJECT_ROOT / "reports" / project_id
+    return get_data_root() / "reports" / project_id
 
 
 def create_project(name: str, description: str = "") -> Dict[str, Any]:

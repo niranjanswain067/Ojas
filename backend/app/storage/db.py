@@ -23,12 +23,14 @@ logger = logging.getLogger(__name__)
 
 # This file lives at:  <root>/backend/app/storage/db.py
 # So the project root is 3 levels up.
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+from backend.app.paths import get_data_root
+
+_PROJECT_ROOT = get_data_root()
 
 
 def get_db_path() -> str:
     """Return the absolute path to data/ojas.db as a string."""
-    return str(_PROJECT_ROOT / "data" / "ojas.db")
+    return str(get_data_root() / "data" / "ojas.db")
 
 
 # ---------------------------------------------------------------------------
